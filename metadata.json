@@ -1,0 +1,6 @@
+{
+  "name": "Serendipia",
+  "description": "Aplicación de Análisis Cualitativo de Datos (QDA) local-first para investigar documentos, codificar citas y redactar memos.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
