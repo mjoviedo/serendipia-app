@@ -14,6 +14,7 @@
   ],
   "asar": true,
   "win": {
+    "icon": "build-resources/icon.ico",
     "target": [
       {
         "target": "nsis",
@@ -31,6 +32,7 @@
     "createDesktopShortcut": true
   },
   "mac": {
+    "icon": "build-resources/icon.png",
     "category": "public.app-category.education",
     "target": [
       {
@@ -40,6 +42,7 @@
     ]
   },
   "linux": {
+    "icon": "build-resources/icon.png",
     "category": "Education",
     "target": [
       {

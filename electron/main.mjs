@@ -178,6 +178,9 @@ function registerAppProtocol() {
 
 function createMainWindow() {
   const isDev = !app.isPackaged && process.env.SERENDIPIA_DEV_MODE === '1';
+  const windowIcon = isDev
+    ? path.resolve(__dirname, '..', 'public', 'icon.png')
+    : path.join(DIST_DIR, 'icon.png');
 
   mainWindow = new BrowserWindow({
     width: 1380,
@@ -185,6 +188,7 @@ function createMainWindow() {
     minWidth: 960,
     minHeight: 620,
     title: 'Serendipia',
+    icon: windowIcon,
     backgroundColor: '#f8fafc',
     autoHideMenuBar: true,
     webPreferences: {
