@@ -1003,7 +1003,16 @@ export async function pushProjectToGitHub(
     } else if (source.type === 'youtube') {
       setTextFile(
         `${prefix}sources/${contentFile}`,
-        JSON.stringify({ url: source.url ?? source.content }, null, 2)
+        JSON.stringify(
+          {
+            url: source.url ?? source.content,
+            ...(source.youtubeTranscript?.cues?.length
+              ? { transcript: source.youtubeTranscript }
+              : {}),
+          },
+          null,
+          2
+        )
       );
     } else {
       setTextFile(`${prefix}sources/${contentFile}`, source.content);
@@ -1392,6 +1401,7 @@ export async function pullProjectFromGitHub(
 
     let resolvedUrl = meta.url;
     let content = meta.content ?? '';
+    let resolvedTranscript = meta.youtubeTranscript;
 
     if (meta.contentFile) {
       const contentSha = blobShaByPath.get(
@@ -1426,8 +1436,17 @@ export async function pullProjectFromGitHub(
         } else if (resolvedType === 'youtube') {
           const rawYt = await readBlobText(config, contentSha);
           try {
-            const parsedYt = JSON.parse(rawYt) as { url?: string };
+            const parsedYt = JSON.parse(rawYt) as {
+              url?: string;
+              transcript?: Source['youtubeTranscript'];
+            };
             resolvedUrl = resolvedUrl || parsedYt.url;
+            if (
+              parsedYt.transcript &&
+              Array.isArray(parsedYt.transcript.cues)
+            ) {
+              resolvedTranscript = parsedYt.transcript;
+            }
           } catch {
             // ignore
           }
@@ -1495,6 +1514,7 @@ export async function pullProjectFromGitHub(
       content,
       url: resolvedUrl,
       webMeta: safeWebMeta,
+      youtubeTranscript: resolvedTranscript,
       fileSize: meta.fileSize ?? new Blob([content]).size,
       syncable: meta.syncable ?? true,
       folderId: meta.folderId || undefined,

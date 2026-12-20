@@ -12,6 +12,7 @@ import {
   shell,
 } from 'electron';
 import { fetchPublicWebPage, validateExternalUrl } from './webFetcher.mjs';
+import { fetchYouTubeTranscriptPayload } from './youtubeTranscript.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const APP_SCHEME = 'app';
@@ -315,6 +316,23 @@ function registerIpcHandlers() {
           err instanceof Error
             ? err.message
             : 'No se pudo descargar el contenido de esa página web.',
+      };
+    }
+  });
+
+  ipcMain.handle('serendipia:fetch-youtube-transcript', async (event, payload) => {
+    assertTrustedIpcSender(event);
+    const videoId = typeof payload?.videoId === 'string' ? payload.videoId.trim() : '';
+    const lang = typeof payload?.lang === 'string' ? payload.lang.trim() : undefined;
+    try {
+      return await fetchYouTubeTranscriptPayload(videoId, lang);
+    } catch (err) {
+      return {
+        ok: false,
+        error:
+          err instanceof Error
+            ? err.message
+            : 'No se pudieron obtener los subtítulos del video.',
       };
     }
   });

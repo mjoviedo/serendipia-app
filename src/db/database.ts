@@ -16,6 +16,7 @@ import type {
   SourceFolder,
   SourceType,
   WebSourceMetadata,
+  YouTubeTranscriptData,
 } from '../types/qda';
 import type { LocalSyncSummary } from '../types/sync';
 import {
@@ -209,6 +210,7 @@ export async function createSource(input: {
   content: string;
   url?: string;
   webMeta?: WebSourceMetadata;
+  youtubeTranscript?: YouTubeTranscriptData;
   fileSize?: number;
   mediaBlob?: Blob;
   mimeType?: string;
@@ -241,6 +243,7 @@ export async function createSource(input: {
     content: input.content,
     url: input.url?.trim() || undefined,
     webMeta: input.webMeta,
+    youtubeTranscript: input.youtubeTranscript,
     fileSize: byteSize,
     syncable: byteSize <= MAX_SYNCABLE_BYTES,
     folderId: input.folderId || undefined,
@@ -296,6 +299,22 @@ export async function updateSource(
       content: nextContent,
       fileSize: byteSize,
       syncable: byteSize <= MAX_SYNCABLE_BYTES,
+      updatedAt: nowIso(),
+      syncStatus: 'modified',
+    });
+    await touchProject(existing.projectId);
+  });
+}
+
+export async function updateSourceYoutubeTranscript(
+  sourceId: string,
+  transcript: YouTubeTranscriptData | undefined
+): Promise<void> {
+  const existing = await db.sources.get(sourceId);
+  if (!existing || existing.type !== 'youtube') return;
+  await db.transaction('rw', [db.sources, db.projects], async () => {
+    await db.sources.update(sourceId, {
+      youtubeTranscript: transcript,
       updatedAt: nowIso(),
       syncStatus: 'modified',
     });

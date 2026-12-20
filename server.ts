@@ -8,6 +8,7 @@ import {
   convertHtmlToMarkdown,
   detectHumanVerificationChallenge,
 } from './src/utils/htmlToMarkdown.ts';
+import { fetchYouTubeTranscriptPayload } from './electron/youtubeTranscript.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const PORT = 3000;
@@ -276,6 +277,27 @@ async function startServer() {
           ? err.message
           : 'No se pudo descargar el contenido de esa página web.';
       res.status(422).json({ error: message });
+    }
+  });
+
+  app.post('/api/youtube-transcript', async (req, res) => {
+    const videoId = typeof req.body?.videoId === 'string' ? req.body.videoId.trim() : '';
+    const lang = typeof req.body?.lang === 'string' ? req.body.lang.trim() : undefined;
+    try {
+      const payload = await fetchYouTubeTranscriptPayload(videoId, lang);
+      if (!payload.ok) {
+        res.status(404).json(payload);
+        return;
+      }
+      res.json(payload);
+    } catch (err) {
+      res.status(422).json({
+        ok: false,
+        error:
+          err instanceof Error
+            ? err.message
+            : 'No se pudieron obtener los subtítulos de este video.',
+      });
     }
   });
 

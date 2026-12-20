@@ -80,18 +80,28 @@ export function ProjectSearchModal({
     const items: SearchResultItem[] = [];
 
     for (const s of sources) {
+      const transcriptMatch =
+        q &&
+        s.youtubeTranscript?.cues?.some((c) =>
+          c.text.toLowerCase().includes(q)
+        );
       if (
         !q ||
         s.title.toLowerCase().includes(q) ||
         (s.type !== 'pdf' && s.content.toLowerCase().includes(q)) ||
-        (s.webMeta?.author && s.webMeta.author.toLowerCase().includes(q))
+        (s.webMeta?.author && s.webMeta.author.toLowerCase().includes(q)) ||
+        transcriptMatch
       ) {
         items.push({
           id: s.id,
           kind: 'source',
           title: s.title,
           subtitle: `${s.type.toUpperCase()}${
-            s.webMeta?.siteName ? ` · ${s.webMeta.siteName}` : ''
+            s.webMeta?.siteName
+              ? ` · ${s.webMeta.siteName}`
+              : transcriptMatch
+              ? ' · Coincidencia en transcripción'
+              : ''
           }`,
           sourceId: s.id,
         });
