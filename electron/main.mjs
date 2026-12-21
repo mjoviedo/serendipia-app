@@ -566,6 +566,26 @@ if (!gotLock) {
 
   app.whenReady().then(() => {
     registerAppProtocol();
+    // Fix YouTube Error 153 ("Video player configuration error") in Electron:
+    // YouTube rejects embeds whose Referer uses a custom scheme (app://) or is empty.
+    session.defaultSession.webRequest.onBeforeSendHeaders(
+      {
+        urls: [
+          'https://www.youtube.com/embed/*',
+          'https://youtube.com/embed/*',
+          'https://www.youtube-nocookie.com/embed/*',
+        ],
+      },
+      (details, callback) => {
+        const headers = { ...details.requestHeaders };
+        const currentRef = headers.Referer || headers.referer || '';
+        if (!currentRef || !currentRef.startsWith('https://')) {
+          headers.Referer = 'https://www.youtube-nocookie.com/';
+          delete headers.referer;
+        }
+        callback({ requestHeaders: headers });
+      }
+    );
     registerAppMenu();
     registerIpcHandlers();
     createMainWindow();

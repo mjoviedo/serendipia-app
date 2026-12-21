@@ -151,24 +151,40 @@ function parseShortOrLongTimestamp(raw: string): number | null {
   return null;
 }
 
+function stripAccessibilityDurationPrefix(text: string): string {
+  // YouTube's "Show transcript" panel concatenates a screen-reader duration label right after
+  // the timestamp (e.g. "0:18" + "18 segundos" + "texto" or "1:05" + "1 minuto, 5 segundos" + "texto").
+  const durationPrefixRe =
+    /^\d+\s*(?:horas?|hours?)(?:[,\s]+(?:y\s+|and\s+)?\d+\s*(?:minutos?|minutes?))?(?:[,\s]+(?:y\s+|and\s+)?\d+\s*(?:segundos?|seconds?))?\s*|^\d+\s*(?:minutos?|minutes?)(?:[,\s]+(?:y\s+|and\s+)?\d+\s*(?:segundos?|seconds?))?\s*|^\d+\s*(?:segundos?|seconds?)\s*/i;
+
+  let cleaned = text.trimStart();
+  const match = cleaned.match(durationPrefixRe);
+  if (match && match[0]) {
+    cleaned = cleaned.slice(match[0].length);
+  }
+  return cleaned.trim();
+}
+
 /**
  * Parses transcripts copied directly from YouTube's "Show transcript" / "Mostrar transcripción" panel,
- * supporting both two-line (`0:04\nTexto...`) and same-line (`0:04 Texto...`, `[0:04] Texto...`) formats.
+ * supporting two-line (`0:04\nTexto...`), same-line (`0:04 Texto...`, `[0:04] Texto...`),
+ * and YouTube's glued accessibility format (`0:1818 segundosTexto...`).
  */
 export function parseCopiedYouTubeTranscript(raw: string): TranscriptCue[] {
   const normalized = raw.replace(/^\uFEFF/, '').replace(/\r\n/g, '\n').replace(/\r/g, '\n');
   const lines = normalized.split('\n').map((l) => l.trim());
   const cues: Array<{ startTime: number; endTime: number; text: string }> = [];
 
-  const standaloneTsRe = /^[\[(]?(\d{1,2}:\d{2}(?::\d{2})?)[\])]?$/;
-  const leadingTsRe = /^[\[(]?(\d{1,2}:\d{2}(?::\d{2})?)[\])]?[\s\-–—:]+(.+)$/;
+  const standaloneTsRe = /^[\[(]?(\d{1,2}:[0-5]\d(?::[0-5]\d)?)[\])]?$/;
+  // Matches `0:18 texto`, `[0:18] texto`, `0:18 - texto`, AND glued `0:1818 segundostexto`
+  const leadingTsRe = /^[\[(]?(\d{1,2}:[0-5]\d(?::[0-5]\d)?)[\])]?(?:[\s\-–—:]+(.+)|(\d+\s*(?:horas?|hours?|minutos?|minutes?|segundos?|seconds?).*))$/i;
 
   let currentStart: number | null = null;
   let buffer: string[] = [];
 
   const flushCurrent = () => {
     if (currentStart === null) return;
-    const joined = buffer.join(' ').trim();
+    const joined = buffer.join(' ').replace(/\s+/g, ' ').trim();
     if (joined && !YOUTUBE_NOISE_LINES.has(joined.toLowerCase())) {
       cues.push({
         startTime: currentStart,
@@ -200,14 +216,20 @@ export function parseCopiedYouTubeTranscript(raw: string): TranscriptCue[] {
       if (ts !== null) {
         flushCurrent();
         currentStart = ts;
-        buffer.push(leadingMatch[2].trim());
+        const rawRest = (leadingMatch[2] ?? leadingMatch[3] ?? '').trim();
+        const cleanedRest = stripAccessibilityDurationPrefix(rawRest);
+        if (cleanedRest) {
+          buffer.push(cleanedRest);
+        }
         continue;
       }
     }
 
-    // Skip verbose YouTube accessibility duration lines like "4 segundos" if right after timestamp? No, keep normal text.
     if (currentStart !== null) {
-      buffer.push(line);
+      const cleanedLine = stripAccessibilityDurationPrefix(line);
+      if (cleanedLine) {
+        buffer.push(cleanedLine);
+      }
     }
   }
   flushCurrent();

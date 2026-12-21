@@ -432,6 +432,13 @@ export function MediaViewer({
         const mountEl = document.createElement('div');
         ytContainerRef.current.appendChild(mountEl);
 
+        const applyReferrerPolicy = () => {
+          const iframe = ytContainerRef.current?.querySelector('iframe');
+          if (iframe) {
+            iframe.setAttribute('referrerpolicy', 'strict-origin-when-cross-origin');
+          }
+        };
+
         const player = new YT.Player(mountEl, {
           videoId: youtubeVideoId,
           width: '100%',
@@ -445,6 +452,7 @@ export function MediaViewer({
             onReady: (e) => {
               if (disposed) return;
               ytPlayerRef.current = e.target;
+              applyReferrerPolicy();
               setYtReady(true);
               const dur = e.target.getDuration();
               if (Number.isFinite(dur) && dur > 0) setDuration(dur);
@@ -465,6 +473,10 @@ export function MediaViewer({
                 );
               } else if (e.data === 100) {
                 setYtError('No se encontró el video en YouTube o es privado.');
+              } else if (e.data === 153) {
+                setYtError(
+                  'YouTube rechazó la incrustación por falta de referencia HTTPS (Error 153). Actualizá y volvé a empaquetar la app de escritorio o abrilo en YouTube.'
+                );
               } else {
                 setYtError('No se pudo cargar el reproductor de YouTube.');
               }
@@ -472,6 +484,7 @@ export function MediaViewer({
           },
         });
 
+        applyReferrerPolicy();
         ytPlayerRef.current = player;
       })
       .catch((err) => {
@@ -921,7 +934,7 @@ export function MediaViewer({
     youtubeVideoId ? buildCanonicalYouTubeUrl(youtubeVideoId) : undefined;
 
   return (
-    <section className="flex-1 flex flex-col h-full min-w-0 bg-slate-50/50 dark:bg-slate-950 relative">
+    <section className="@container flex-1 flex flex-col h-full min-w-0 bg-slate-50/50 dark:bg-slate-950 relative overflow-x-hidden">
       {/* Toolbar */}
       <div className="bg-white dark:bg-slate-900 border-b border-slate-200 dark:border-slate-800 px-5 py-2.5 flex items-center justify-between gap-4 shrink-0">
         <div className="min-w-0 flex items-center gap-2.5">
@@ -1018,11 +1031,11 @@ export function MediaViewer({
       </div>
 
       {/* Scrollable Multimedia Stage + Clip Workbench */}
-      <div className="flex-1 overflow-y-auto qda-scroll px-4 sm:px-6 py-5">
+      <div className="flex-1 overflow-y-auto overflow-x-hidden qda-scroll px-4 sm:px-6 py-5">
         <div
           className={`mx-auto gap-5 ${
             source.type === 'youtube' && showTranscript
-              ? 'max-w-7xl grid grid-cols-1 lg:grid-cols-[minmax(0,1fr)_350px] items-start'
+              ? 'max-w-7xl grid grid-cols-1 @min-[920px]:grid-cols-[minmax(0,1fr)_350px] items-start'
               : 'max-w-4xl space-y-5'
           }`}
         >
@@ -1337,12 +1350,12 @@ export function MediaViewer({
               </span>
             </div>
 
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-              <div className="flex items-center gap-2">
-                <div className="flex-1">
+            <div className="grid grid-cols-1 @min-[520px]:grid-cols-2 gap-3">
+              <div className="flex items-end gap-2 min-w-0">
+                <div className="flex-1 min-w-0">
                   <label
                     htmlFor="media-quote-start"
-                    className="block text-[11px] font-medium text-slate-500 dark:text-slate-400 mb-1"
+                    className="block text-[11px] font-medium text-slate-500 dark:text-slate-400 mb-1 truncate"
                   >
                     Inicio (mm:ss)
                   </label>
@@ -1352,23 +1365,23 @@ export function MediaViewer({
                     value={startInput}
                     onChange={(e) => setStartInput(e.target.value)}
                     placeholder="00:00"
-                    className="w-full px-3 py-1.5 text-xs font-mono tabular-nums bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-lg text-slate-900 dark:text-slate-100 focus:bg-white dark:focus:bg-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-600/20 focus:border-blue-600"
+                    className="w-full min-w-[68px] px-3 py-1.5 text-xs font-mono tabular-nums bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-lg text-slate-900 dark:text-slate-100 focus:bg-white dark:focus:bg-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-600/20 focus:border-blue-600"
                   />
                 </div>
                 <button
                   type="button"
                   onClick={handleMarkStart}
-                  className="mt-5 px-3 py-1.5 text-xs font-medium text-slate-700 dark:text-slate-200 bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-700 rounded-lg whitespace-nowrap shrink-0"
+                  className="px-3 py-1.5 text-xs font-medium text-slate-700 dark:text-slate-200 bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-700 rounded-lg whitespace-nowrap shrink-0"
                 >
                   Marcar inicio
                 </button>
               </div>
 
-              <div className="flex items-center gap-2">
-                <div className="flex-1">
+              <div className="flex items-end gap-2 min-w-0">
+                <div className="flex-1 min-w-0">
                   <label
                     htmlFor="media-quote-end"
-                    className="block text-[11px] font-medium text-slate-500 dark:text-slate-400 mb-1"
+                    className="block text-[11px] font-medium text-slate-500 dark:text-slate-400 mb-1 truncate"
                   >
                     Fin (mm:ss)
                   </label>
@@ -1378,13 +1391,13 @@ export function MediaViewer({
                     value={endInput}
                     onChange={(e) => setEndInput(e.target.value)}
                     placeholder="00:15"
-                    className="w-full px-3 py-1.5 text-xs font-mono tabular-nums bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-lg text-slate-900 dark:text-slate-100 focus:bg-white dark:focus:bg-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-600/20 focus:border-blue-600"
+                    className="w-full min-w-[68px] px-3 py-1.5 text-xs font-mono tabular-nums bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-lg text-slate-900 dark:text-slate-100 focus:bg-white dark:focus:bg-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-600/20 focus:border-blue-600"
                   />
                 </div>
                 <button
                   type="button"
                   onClick={handleMarkEnd}
-                  className="mt-5 px-3 py-1.5 text-xs font-medium text-slate-700 dark:text-slate-200 bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-700 rounded-lg whitespace-nowrap shrink-0"
+                  className="px-3 py-1.5 text-xs font-medium text-slate-700 dark:text-slate-200 bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-700 rounded-lg whitespace-nowrap shrink-0"
                 >
                   Marcar fin
                 </button>

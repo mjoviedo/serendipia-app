@@ -289,7 +289,7 @@ export function YouTubeTranscriptPanel({
   const availableTracks = transcript?.availableTracks ?? [];
 
   return (
-    <aside className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl flex flex-col overflow-hidden lg:h-[calc(100vh-148px)] lg:sticky lg:top-4 max-h-[560px] lg:max-h-none">
+    <aside className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl flex flex-col overflow-hidden @min-[920px]:h-[calc(100vh-148px)] @min-[920px]:sticky @min-[920px]:top-4 max-h-[520px] @min-[920px]:max-h-none">
       {/* Header */}
       <div className="px-4 py-3 border-b border-slate-200 dark:border-slate-800 space-y-2.5 shrink-0">
         <div className="flex items-center justify-between gap-2">
