@@ -3,6 +3,7 @@ import { useLiveQuery } from 'dexie-react-hooks';
 import {
   ArrowLeft,
   BarChart3,
+  CheckCircle2,
   FilePenLine,
   FileText,
   GitBranch,
@@ -13,12 +14,18 @@ import {
   PanelLeftOpen,
   PanelRightClose,
   PanelRightOpen,
+  RefreshCw,
   Search,
   Sun,
   Tag,
 } from 'lucide-react';
 import { db } from '../db/database';
-import { resolveProjectGitHubConfig } from '../services/githubSync';
+import { useProjectGitHubStatus } from '../hooks/useGitHubRemoteStatus';
+import {
+  normalizeRepoTargetKey,
+  resolveProjectGitHubConfig,
+} from '../services/githubSync';
+import { deriveSyncDisplayInfo } from '../services/githubSyncStatus';
 import { sortDraftsByOrder } from '../utils/draftTree';
 import { sortSourcesByOrder } from '../utils/sourceTree';
 import { AnalysisPanel, type AnalysisTab } from './AnalysisPanel';
@@ -198,6 +205,8 @@ export function ProjectWorkspace({
       codes?.some((c) => c.syncStatus === 'modified') ||
       quotationCodes?.some((l) => l.syncStatus === 'modified') ||
       memos?.some((m) => m.syncStatus === 'modified') ||
+      graphNodes?.some((n) => n.syncStatus === 'modified') ||
+      graphEdges?.some((e) => e.syncStatus === 'modified') ||
       drafts?.some((d) => d.syncStatus === 'modified') ||
       draftFolders?.some((f) => f.syncStatus === 'modified')
     ) {
@@ -212,17 +221,62 @@ export function ProjectWorkspace({
     codes,
     quotationCodes,
     memos,
+    graphNodes,
+    graphEdges,
     drafts,
     draftFolders,
   ]);
 
-  const [isGitHubConfigured, setIsGitHubConfigured] = useState(() =>
-    Boolean(resolveProjectGitHubConfig(projectId).config)
+  const [resolvedGitHub, setResolvedGitHub] = useState(() =>
+    resolveProjectGitHubConfig(projectId)
   );
 
   useEffect(() => {
-    setIsGitHubConfigured(Boolean(resolveProjectGitHubConfig(projectId).config));
+    setResolvedGitHub(resolveProjectGitHubConfig(projectId));
   }, [projectId, githubModalOpen]);
+
+  const currentTargetKey =
+    resolvedGitHub.owner && resolvedGitHub.repo
+      ? normalizeRepoTargetKey({
+          owner: resolvedGitHub.owner,
+          repo: resolvedGitHub.repo,
+          branch: resolvedGitHub.branch,
+        })
+      : null;
+
+  const projectTargetChanged = Boolean(
+    resolvedGitHub.lastSyncedTarget &&
+      currentTargetKey &&
+      resolvedGitHub.lastSyncedTarget !== currentTargetKey
+  );
+
+  const { remoteState } = useProjectGitHubStatus(
+    projectId,
+    resolvedGitHub.config,
+    {
+      enabled: Boolean(resolvedGitHub.config) && !projectTargetChanged,
+      targetChanged: projectTargetChanged,
+    }
+  );
+
+  const syncDisplay = React.useMemo(
+    () =>
+      deriveSyncDisplayInfo({
+        isConfigured: Boolean(resolvedGitHub.config),
+        targetChanged: projectTargetChanged,
+        hasLocalChanges: hasUnsyncedChanges,
+        isFirstPush: !project?.lastSyncSha,
+        lastSyncSha: project?.lastSyncSha,
+        remoteState,
+      }),
+    [
+      resolvedGitHub.config,
+      projectTargetChanged,
+      hasUnsyncedChanges,
+      project?.lastSyncSha,
+      remoteState,
+    ]
+  );
 
   // Global keyboard shortcuts (Ctrl/Cmd+K search, ? overview/shortcuts)
   useEffect(() => {
@@ -487,29 +541,36 @@ export function ProjectWorkspace({
           <button
             type="button"
             onClick={() => setGithubModalOpen(true)}
-            aria-label="Sincronizar GitHub"
-            title={
-              !isGitHubConfigured
+            aria-label={
+              syncDisplay.status === 'unconfigured'
                 ? 'Sincronizar GitHub'
-                : hasUnsyncedChanges
-                ? 'GitHub · Cambios pendientes'
-                : 'GitHub · Sincronizado'
+                : `GitHub · ${syncDisplay.label}`
             }
+            title={syncDisplay.description}
             className={`inline-flex items-center gap-1.5 p-1.5 sm:px-3 sm:py-1.5 text-xs font-medium rounded-lg border transition-colors whitespace-nowrap shrink-0 ${
-              isGitHubConfigured && hasUnsyncedChanges
+              syncDisplay.status === 'conflict'
+                ? 'text-red-900 dark:text-red-200 bg-red-50 dark:bg-red-950/50 border-red-200 dark:border-red-800 hover:bg-red-100/70 dark:hover:bg-red-900/50'
+                : syncDisplay.status === 'remote_ahead'
+                ? 'text-blue-900 dark:text-blue-200 bg-blue-50 dark:bg-blue-950/50 border-blue-200 dark:border-blue-800 hover:bg-blue-100/70 dark:hover:bg-blue-900/50'
+                : syncDisplay.status === 'local_pending' ||
+                  syncDisplay.status === 'target_changed'
                 ? 'text-amber-900 dark:text-amber-200 bg-amber-50 dark:bg-amber-950/50 border-amber-200 dark:border-amber-800 hover:bg-amber-100/70 dark:hover:bg-amber-900/50'
-                : isGitHubConfigured
+                : syncDisplay.status === 'synced_verified'
                 ? 'text-emerald-900 dark:text-emerald-200 bg-emerald-50 dark:bg-emerald-950/50 border-emerald-200 dark:border-emerald-800 hover:bg-emerald-100/70 dark:hover:bg-emerald-900/50'
                 : 'text-slate-700 dark:text-slate-200 bg-white dark:bg-slate-800 border-slate-200 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-700'
             }`}
           >
-            <GitBranch className="w-3.5 h-3.5 shrink-0" />
+            {syncDisplay.status === 'checking' ? (
+              <RefreshCw className="w-3.5 h-3.5 shrink-0 animate-spin text-slate-500 dark:text-slate-400" />
+            ) : syncDisplay.status === 'synced_verified' ? (
+              <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />
+            ) : (
+              <GitBranch className="w-3.5 h-3.5 shrink-0" />
+            )}
             <span className="hidden sm:inline">
-              {!isGitHubConfigured
+              {syncDisplay.status === 'unconfigured'
                 ? 'Sincronizar GitHub'
-                : hasUnsyncedChanges
-                ? 'GitHub · Cambios pendientes'
-                : 'GitHub · Sincronizado'}
+                : `GitHub · ${syncDisplay.label}`}
             </span>
           </button>
 

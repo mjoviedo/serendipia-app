@@ -9,6 +9,7 @@ import {
   Moon,
   Pencil,
   Plus,
+  RefreshCw,
   Search,
   Sparkles,
   Sun,
@@ -23,10 +24,13 @@ import {
   seedSampleProject,
   updateProject,
 } from '../db/database';
+import { useProjectsListGitHubStatus } from '../hooks/useGitHubRemoteStatus';
 import {
+  normalizeRepoTargetKey,
   resolveProjectGitHubConfig,
   saveProjectGitHubOverride,
 } from '../services/githubSync';
+import { deriveSyncDisplayInfo } from '../services/githubSyncStatus';
 import type { Project } from '../types/qda';
 import { formatBytes, formatRelativeDateEs } from '../utils/formatters';
 import {
@@ -64,27 +68,65 @@ export function ProjectSelector({ onOpenProject }: ProjectSelectorProps) {
   const [projectToDelete, setProjectToDelete] = useState<Project | null>(null);
   const [seedingDemo, setSeedingDemo] = useState(false);
   const [githubModalOpen, setGithubModalOpen] = useState(false);
+  const [statusRefreshToken, setStatusRefreshToken] = useState(0);
   const [importingBackup, setImportingBackup] = useState(false);
   const [exportingProjectId, setExportingProjectId] = useState<string | null>(null);
   const backupInputRef = useRef<HTMLInputElement>(null);
 
+  const {
+    getStateForProject,
+    isCheckingAny,
+    hasAnyConfigured,
+    verifyAll,
+  } = useProjectsListGitHubStatus(projects, statusRefreshToken);
+
   const statsByProject = useMemo(() => {
     const map = new Map<
       string,
-      { sources: number; quotations: number; codes: number; memos: number }
+      {
+        sources: number;
+        quotations: number;
+        codes: number;
+        memos: number;
+        hasModifiedItems: boolean;
+      }
     >();
     const ensure = (pid: string) => {
       let entry = map.get(pid);
       if (!entry) {
-        entry = { sources: 0, quotations: 0, codes: 0, memos: 0 };
+        entry = {
+          sources: 0,
+          quotations: 0,
+          codes: 0,
+          memos: 0,
+          hasModifiedItems: false,
+        };
         map.set(pid, entry);
       }
       return entry;
     };
-    sources?.forEach((s) => ensure(s.projectId).sources++);
-    quotations?.forEach((q) => ensure(q.projectId).quotations++);
-    codes?.forEach((c) => ensure(c.projectId).codes++);
-    memos?.forEach((m) => ensure(m.projectId).memos++);
+    sources?.forEach((s) => {
+      const entry = ensure(s.projectId);
+      entry.sources++;
+      if (s.syncable && s.syncStatus === 'modified') {
+        entry.hasModifiedItems = true;
+      }
+    });
+    quotations?.forEach((q) => {
+      const entry = ensure(q.projectId);
+      entry.quotations++;
+      if (q.syncStatus === 'modified') entry.hasModifiedItems = true;
+    });
+    codes?.forEach((c) => {
+      const entry = ensure(c.projectId);
+      entry.codes++;
+      if (c.syncStatus === 'modified') entry.hasModifiedItems = true;
+    });
+    memos?.forEach((m) => {
+      const entry = ensure(m.projectId);
+      entry.memos++;
+      if (m.syncStatus === 'modified') entry.hasModifiedItems = true;
+    });
     return map;
   }, [sources, quotations, codes, memos]);
 
@@ -404,10 +446,30 @@ export function ProjectSelector({ onOpenProject }: ProjectSelectorProps) {
                   className="w-full pl-9 pr-3 py-2 text-sm bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-lg text-slate-900 dark:text-slate-100 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-blue-600/20 focus:border-blue-600 transition-colors"
                 />
               </div>
-              <p className="text-xs text-slate-500 dark:text-slate-400 tabular-nums shrink-0">
-                {filteredProjects.length}{' '}
-                {filteredProjects.length === 1 ? 'proyecto' : 'proyectos'}
-              </p>
+              <div className="flex items-center gap-3 shrink-0">
+                {hasAnyConfigured && (
+                  <button
+                    type="button"
+                    onClick={() => void verifyAll(true)}
+                    disabled={isCheckingAny}
+                    className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium text-slate-600 dark:text-slate-300 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800 rounded-lg transition-colors disabled:opacity-50 whitespace-nowrap"
+                    title="Consultar en GitHub si hay commits nuevos en tus proyectos vinculados"
+                  >
+                    <RefreshCw
+                      className={`w-3.5 h-3.5 ${
+                        isCheckingAny ? 'animate-spin' : ''
+                      }`}
+                    />
+                    <span className="hidden sm:inline">
+                      {isCheckingAny ? 'Verificando...' : 'Verificar con GitHub'}
+                    </span>
+                  </button>
+                )}
+                <p className="text-xs text-slate-500 dark:text-slate-400 tabular-nums shrink-0">
+                  {filteredProjects.length}{' '}
+                  {filteredProjects.length === 1 ? 'proyecto' : 'proyectos'}
+                </p>
+              </div>
             </div>
 
             {filteredProjects.length === 0 ? (
@@ -424,6 +486,7 @@ export function ProjectSelector({ onOpenProject }: ProjectSelectorProps) {
                     quotations: 0,
                     codes: 0,
                     memos: 0,
+                    hasModifiedItems: false,
                   };
                   return (
                     <div
@@ -504,6 +567,53 @@ export function ProjectSelector({ onOpenProject }: ProjectSelectorProps) {
                           <span>{formatRelativeDateEs(project.updatedAt)}</span>
                           {(() => {
                             const resolved = resolveProjectGitHubConfig(project.id);
+                            const targetKey =
+                              resolved.owner && resolved.repo
+                                ? normalizeRepoTargetKey({
+                                    owner: resolved.owner,
+                                    repo: resolved.repo,
+                                    branch: resolved.branch,
+                                  })
+                                : undefined;
+                            const targetChanged = Boolean(
+                              resolved.lastSyncedTarget &&
+                                targetKey &&
+                                resolved.lastSyncedTarget !== targetKey
+                            );
+                            const hasLocalChanges =
+                              !project.lastSyncSha ||
+                              project.syncStatus === 'modified' ||
+                              Boolean(counts.hasModifiedItems);
+                            const remoteState = resolved.config
+                              ? getStateForProject(project.id, targetKey)
+                              : undefined;
+                            const display = deriveSyncDisplayInfo({
+                              isConfigured: Boolean(resolved.config),
+                              targetChanged,
+                              hasLocalChanges,
+                              isFirstPush: !project.lastSyncSha,
+                              lastSyncSha: project.lastSyncSha,
+                              remoteState,
+                            });
+
+                            const statusClass =
+                              display.status === 'conflict'
+                                ? 'text-red-700 dark:text-red-400 font-medium'
+                                : display.status === 'remote_ahead'
+                                ? 'text-blue-700 dark:text-blue-400 font-medium'
+                                : display.status === 'local_pending' ||
+                                  display.status === 'target_changed'
+                                ? 'text-amber-700 dark:text-amber-400'
+                                : display.status === 'synced_verified'
+                                ? 'text-emerald-700 dark:text-emerald-400'
+                                : 'text-slate-500 dark:text-slate-400';
+
+                            const showBadge =
+                              Boolean(resolved.config) &&
+                              (Boolean(project.lastSyncSha) ||
+                                display.isRemoteAhead ||
+                                display.status === 'checking');
+
                             return (
                               <>
                                 {resolved.isCustomRepo && (
@@ -517,19 +627,14 @@ export function ProjectSelector({ onOpenProject }: ProjectSelectorProps) {
                                     </span>
                                   </>
                                 )}
-                                {project.lastSyncSha && (
+                                {showBadge && (
                                   <>
                                     <span aria-hidden="true">·</span>
                                     <span
-                                      className={
-                                        project.syncStatus === 'synced'
-                                          ? 'text-emerald-700 dark:text-emerald-400'
-                                          : 'text-amber-700 dark:text-amber-400'
-                                      }
+                                      className={statusClass}
+                                      title={display.description}
                                     >
-                                      {project.syncStatus === 'synced'
-                                        ? 'GitHub al día'
-                                        : 'Cambios sin subir'}
+                                      {display.shortLabel}
                                     </span>
                                   </>
                                 )}
@@ -653,7 +758,10 @@ export function ProjectSelector({ onOpenProject }: ProjectSelectorProps) {
 
       <GitHubSyncModal
         open={githubModalOpen}
-        onClose={() => setGithubModalOpen(false)}
+        onClose={() => {
+          setGithubModalOpen(false);
+          setStatusRefreshToken((t) => t + 1);
+        }}
         onOpenProject={onOpenProject}
       />
     </div>

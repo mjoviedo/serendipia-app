@@ -79,3 +79,47 @@ export interface PullProjectResult {
   memosCount: number;
   preservedOversizedCount: number;
 }
+
+export interface RemoteCommitInfo {
+  sha: string;
+  shortSha: string;
+  message: string;
+  date?: string;
+  author?: string;
+}
+
+export type RemoteCheckOutcome = 'ok' | 'missing' | 'error';
+
+export interface RemoteProjectCheckState {
+  projectId: string;
+  targetKey: string;
+  checking: boolean;
+  outcome?: RemoteCheckOutcome;
+  commit?: RemoteCommitInfo;
+  checkedAt?: string;
+  errorMessage?: string;
+}
+
+export type SyncDisplayStatus =
+  | 'unconfigured'
+  | 'checking'
+  | 'unverified'
+  | 'synced_verified'
+  | 'local_pending'
+  | 'remote_ahead'
+  | 'conflict'
+  | 'target_changed';
+
+export interface SyncDisplayInfo {
+  status: SyncDisplayStatus;
+  label: string;
+  shortLabel: string;
+  description: string;
+  isRemoteAhead: boolean;
+  isVerifiedSynced: boolean;
+  hasConflict: boolean;
+  checkedAt?: string;
+  remoteCommit?: RemoteCommitInfo;
+  errorMessage?: string;
+}
+

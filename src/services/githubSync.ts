@@ -25,6 +25,8 @@ import type {
   PullProjectResult,
   PushProjectResult,
   RecentGitHubRepo,
+  RemoteCommitInfo,
+  RemoteProjectCheckState,
   RemoteProjectSummary,
   ResolvedGitHubConfig,
 } from '../types/sync';
@@ -673,21 +675,100 @@ async function ensureBranchExists(config: GitHubConfig): Promise<{
   }
 }
 
-async function getLatestRemoteProjectCommitSha(
+interface GitHubCommitListItem {
+  sha: string;
+  commit?: {
+    message?: string;
+    author?: { name?: string; date?: string };
+    committer?: { name?: string; date?: string };
+  };
+  author?: { login?: string } | null;
+}
+
+export async function getLatestRemoteProjectCommitInfo(
   config: GitHubConfig,
   projectId: string
-): Promise<string | null> {
+): Promise<RemoteCommitInfo | null> {
   const owner = encodeURIComponent(config.owner);
   const repo = encodeURIComponent(config.repo);
   const branch = encodeURIComponent(config.branch || 'main');
   const path = encodeURIComponent(`projects/${projectId}`);
 
+  const commits = await githubFetch<GitHubCommitListItem[]>(
+    config,
+    `/repos/${owner}/${repo}/commits?sha=${branch}&path=${path}&per_page=1`
+  );
+  const latest = commits[0];
+  if (!latest?.sha) return null;
+
+  const firstLine = (latest.commit?.message ?? '')
+    .split('\n')
+    .map((line) => line.trim())
+    .find(Boolean);
+
+  return {
+    sha: latest.sha,
+    shortSha: latest.sha.slice(0, 7),
+    message: firstLine || 'Actualización en GitHub',
+    date: latest.commit?.author?.date || latest.commit?.committer?.date,
+    author:
+      latest.commit?.author?.name || latest.author?.login || undefined,
+  };
+}
+
+export async function checkRemoteProjectStatus(
+  config: GitHubConfig,
+  projectId: string
+): Promise<Omit<RemoteProjectCheckState, 'checking'>> {
+  const targetKey = normalizeRepoTargetKey(config);
+  const checkedAt = new Date().toISOString();
+
   try {
-    const commits = await githubFetch<Array<{ sha: string }>>(
-      config,
-      `/repos/${owner}/${repo}/commits?sha=${branch}&path=${path}&per_page=1`
-    );
-    return commits[0]?.sha ?? null;
+    const commit = await getLatestRemoteProjectCommitInfo(config, projectId);
+    if (!commit) {
+      return {
+        projectId,
+        targetKey,
+        outcome: 'missing',
+        checkedAt,
+      };
+    }
+    return {
+      projectId,
+      targetKey,
+      outcome: 'ok',
+      commit,
+      checkedAt,
+    };
+  } catch (err) {
+    if (err instanceof GitHubSyncError && err.code === 'EMPTY_REPO') {
+      return {
+        projectId,
+        targetKey,
+        outcome: 'missing',
+        checkedAt,
+      };
+    }
+    return {
+      projectId,
+      targetKey,
+      outcome: 'error',
+      checkedAt,
+      errorMessage:
+        err instanceof Error
+          ? err.message
+          : 'No se pudo verificar el estado en GitHub.',
+    };
+  }
+}
+
+async function getLatestRemoteProjectCommitSha(
+  config: GitHubConfig,
+  projectId: string
+): Promise<string | null> {
+  try {
+    const info = await getLatestRemoteProjectCommitInfo(config, projectId);
+    return info?.sha ?? null;
   } catch {
     return null;
   }

@@ -24,6 +24,7 @@ import {
   getProjectLocalSyncSummary,
   resetProjectSyncBaseline,
 } from '../db/database';
+import { useProjectGitHubStatus } from '../hooks/useGitHubRemoteStatus';
 import {
   clearGitHubConfig,
   clearProjectRepoOverride,
@@ -44,6 +45,11 @@ import {
   saveProjectGitHubOverride,
   testGitHubConnection,
 } from '../services/githubSync';
+import {
+  clearRemoteSyncState,
+  deriveSyncDisplayInfo,
+  recordVerifiedSync,
+} from '../services/githubSyncStatus';
 import type {
   GitHubConfig,
   GitHubRepoRef,
@@ -385,6 +391,33 @@ export function GitHubSyncModal({
     );
   }, [recentRepos, globalConfig]);
 
+  const { remoteState, verifyNow } = useProjectGitHubStatus(
+    projectId,
+    resolvedProject.config,
+    {
+      enabled: open && Boolean(projectId) && !projectTargetChanged,
+      targetChanged: projectTargetChanged,
+    }
+  );
+
+  const syncDisplay = useMemo(
+    () =>
+      deriveSyncDisplayInfo({
+        isConfigured: Boolean(resolvedProject.config),
+        targetChanged: projectTargetChanged,
+        hasLocalChanges: Boolean(localSummary?.hasChanges),
+        isFirstPush: Boolean(localSummary?.isFirstPush),
+        lastSyncSha: localSummary?.lastSyncSha,
+        remoteState,
+      }),
+    [
+      resolvedProject.config,
+      projectTargetChanged,
+      localSummary,
+      remoteState,
+    ]
+  );
+
   if (!open) return null;
 
   const handleSmartOwnerInput = (
@@ -461,6 +494,7 @@ export function GitHubSyncModal({
       return;
     }
     saveGitHubConfig(cfg);
+    clearRemoteSyncState();
     const { gCfg, resolved } = reloadConfigs(projectId);
     setGlobalOwner(cfg.owner);
     setGlobalRepo(cfg.repo);
@@ -490,6 +524,7 @@ export function GitHubSyncModal({
 
   const handleDisconnectGlobal = () => {
     clearGitHubConfig();
+    clearRemoteSyncState();
     reloadConfigs(projectId);
     setGlobalOwner('');
     setGlobalRepo('');
@@ -645,6 +680,7 @@ export function GitHubSyncModal({
       await resetProjectSyncBaseline(projectId);
     }
 
+    clearRemoteSyncState(projectId);
     reloadConfigs(projectId);
     await refreshLocalSummary();
     await refreshUsageStats();
@@ -689,6 +725,7 @@ export function GitHubSyncModal({
       await resetProjectSyncBaseline(projectId);
     }
 
+    clearRemoteSyncState(projectId);
     const { gCfg } = reloadConfigs(projectId);
     syncProjectFormFromStorage(projectId, gCfg);
     await refreshLocalSummary();
@@ -709,6 +746,12 @@ export function GitHubSyncModal({
         forceOverwrite,
         ignoreRemoteConflict: projectTargetChanged,
       });
+      recordVerifiedSync(
+        projectId,
+        resolvedProject.config,
+        res.commitSha,
+        'Actualización desde Serendipia'
+      );
       reloadConfigs(projectId);
       await refreshLocalSummary();
 
@@ -734,6 +777,7 @@ export function GitHubSyncModal({
     } catch (err) {
       if (err instanceof GitHubSyncError && err.code === 'REMOTE_CONFLICT') {
         setConflictPrompt(true);
+        void verifyNow(true);
       } else {
         showToast(
           formatAuthErrorWithSource(
@@ -773,6 +817,12 @@ export function GitHubSyncModal({
     setSyncingAction('pull');
     try {
       const res = await pullProjectFromGitHub(resolvedProject.config, projectId);
+      recordVerifiedSync(
+        projectId,
+        resolvedProject.config,
+        res.commitSha,
+        'Sincronizado desde GitHub'
+      );
       reloadConfigs(projectId);
       await refreshLocalSummary();
       showToast(`Proyecto «${res.projectName}» descargado`, {
@@ -864,6 +914,12 @@ export function GitHubSyncModal({
     setPullingProjectId(remote.id);
     try {
       const res = await pullProjectFromGitHub(cfg, remote.id);
+      recordVerifiedSync(
+        remote.id,
+        cfg,
+        res.commitSha,
+        'Sincronizado desde GitHub'
+      );
 
       // Auto-bind cloned project locally if repo differs from global or custom token was used
       const isGlobalRepo =
@@ -1601,67 +1657,194 @@ export function GitHubSyncModal({
                     </div>
                   )}
 
-                  {/* Local Changes Detection */}
+                  {/* Local & Remote Sync Status */}
                   {localSummary && (
-                    <div className="border border-slate-200 dark:border-slate-800 rounded-lg p-4 space-y-2.5 bg-white dark:bg-slate-950/40">
-                      <div className="flex items-center justify-between gap-2">
-                        <span className="text-xs font-semibold text-slate-900 dark:text-slate-100">
-                          Estado local del proyecto
-                        </span>
-                        {projectTargetChanged ? (
-                          <span className="text-xs font-medium text-amber-700 dark:text-amber-400">
-                            Destino nuevo (carga inicial)
+                    <div className="border border-slate-200 dark:border-slate-800 rounded-lg divide-y divide-slate-200/80 dark:divide-slate-800 bg-white dark:bg-slate-950/40 overflow-hidden">
+                      {/* Local state */}
+                      <div className="p-4 space-y-2">
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="text-xs font-semibold text-slate-900 dark:text-slate-100">
+                            Estado local
                           </span>
-                        ) : localSummary.hasChanges ? (
-                          <span className="text-xs font-medium text-amber-700 dark:text-amber-400">
-                            {localSummary.isFirstPush
-                              ? 'Sin publicar en GitHub'
-                              : 'Cambios locales pendientes'}
-                          </span>
-                        ) : (
-                          <span className="inline-flex items-center gap-1 text-xs font-medium text-emerald-700 dark:text-emerald-400">
-                            <CheckCircle2 className="w-3.5 h-3.5" />
-                            Sincronizado
-                          </span>
-                        )}
+                          {projectTargetChanged ? (
+                            <span className="text-xs font-medium text-amber-700 dark:text-amber-400">
+                              Destino nuevo (carga inicial)
+                            </span>
+                          ) : localSummary.hasChanges ? (
+                            <span className="text-xs font-medium text-amber-700 dark:text-amber-400">
+                              {localSummary.isFirstPush
+                                ? 'Sin publicar en GitHub'
+                                : 'Cambios locales pendientes'}
+                            </span>
+                          ) : (
+                            <span className="text-xs font-medium text-slate-600 dark:text-slate-400">
+                              Sin cambios locales
+                            </span>
+                          )}
+                        </div>
+
+                        <div className="text-xs text-slate-600 dark:text-slate-400 tabular-nums space-y-1">
+                          {localSummary.hasChanges || projectTargetChanged ? (
+                            <p>
+                              Elementos modificados pendientes:{' '}
+                              <strong className="text-slate-900 dark:text-slate-100">
+                                {localSummary.modifiedSources} fuentes
+                              </strong>
+                              {' · '}
+                              <strong className="text-slate-900 dark:text-slate-100">
+                                {localSummary.modifiedQuotations} citas
+                              </strong>
+                              {' · '}
+                              <strong className="text-slate-900 dark:text-slate-100">
+                                {localSummary.modifiedCodes} códigos
+                              </strong>
+                              {' · '}
+                              <strong className="text-slate-900 dark:text-slate-100">
+                                {localSummary.modifiedMemos} memos
+                              </strong>
+                            </p>
+                          ) : (
+                            <p>
+                              No hay modificaciones locales desde la última
+                              sincronización.
+                            </p>
+                          )}
+
+                          <p className="text-[11px] text-slate-500 dark:text-slate-400 font-mono break-all">
+                            {localSummary.lastSyncSha && !projectTargetChanged
+                              ? `Commit local: ${localSummary.lastSyncSha.slice(
+                                  0,
+                                  7
+                                )} · `
+                              : ''}
+                            Ruta: /projects/{projectId}/
+                          </p>
+                        </div>
                       </div>
 
-                      <div className="text-xs text-slate-600 dark:text-slate-400 tabular-nums space-y-1">
-                        {localSummary.hasChanges || projectTargetChanged ? (
-                          <p>
-                            Elementos modificados pendientes:{' '}
-                            <strong className="text-slate-900 dark:text-slate-100">
-                              {localSummary.modifiedSources} fuentes
-                            </strong>
-                            {' · '}
-                            <strong className="text-slate-900 dark:text-slate-100">
-                              {localSummary.modifiedQuotations} citas
-                            </strong>
-                            {' · '}
-                            <strong className="text-slate-900 dark:text-slate-100">
-                              {localSummary.modifiedCodes} códigos
-                            </strong>
-                            {' · '}
-                            <strong className="text-slate-900 dark:text-slate-100">
-                              {localSummary.modifiedMemos} memos
-                            </strong>
+                      {/* Remote GitHub state */}
+                      <div className="p-4 space-y-2.5 bg-slate-50/70 dark:bg-slate-900/40">
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="text-xs font-semibold text-slate-900 dark:text-slate-100">
+                            Estado en GitHub
+                          </span>
+                          <div className="flex items-center gap-2.5 shrink-0">
+                            {!projectTargetChanged && (
+                              <button
+                                type="button"
+                                onClick={() => void verifyNow(true)}
+                                disabled={
+                                  Boolean(remoteState?.checking) ||
+                                  Boolean(syncingAction)
+                                }
+                                className="inline-flex items-center gap-1 text-[11px] font-medium text-blue-600 dark:text-blue-400 hover:underline disabled:opacity-50 whitespace-nowrap"
+                              >
+                                <RefreshCw
+                                  className={`w-3 h-3 ${
+                                    remoteState?.checking ? 'animate-spin' : ''
+                                  }`}
+                                />
+                                Verificar ahora
+                              </button>
+                            )}
+                          </div>
+                        </div>
+
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <div className="flex items-center gap-1.5 text-xs font-medium">
+                            {syncDisplay.status === 'checking' ? (
+                              <span className="inline-flex items-center gap-1.5 text-slate-600 dark:text-slate-400">
+                                <RefreshCw className="w-3.5 h-3.5 animate-spin" />
+                                Verificando último commit en GitHub...
+                              </span>
+                            ) : syncDisplay.status === 'synced_verified' ? (
+                              <span className="inline-flex items-center gap-1.5 text-emerald-700 dark:text-emerald-400">
+                                <CheckCircle2 className="w-3.5 h-3.5" />
+                                Al día · Verificado
+                                {syncDisplay.checkedAt
+                                  ? ` ${formatRelativeDateEs(
+                                      syncDisplay.checkedAt
+                                    )}`
+                                  : ''}
+                              </span>
+                            ) : syncDisplay.status === 'conflict' ? (
+                              <span className="inline-flex items-center gap-1.5 text-red-700 dark:text-red-400">
+                                <AlertTriangle className="w-3.5 h-3.5" />
+                                Cambios en ambos lados
+                              </span>
+                            ) : syncDisplay.status === 'remote_ahead' ? (
+                              <span className="inline-flex items-center gap-1.5 text-blue-700 dark:text-blue-400">
+                                <DownloadCloud className="w-3.5 h-3.5" />
+                                Hay cambios nuevos en GitHub
+                              </span>
+                            ) : syncDisplay.status === 'target_changed' ? (
+                              <span className="text-amber-700 dark:text-amber-400">
+                                Se verificará en el nuevo destino tras el primer Push
+                              </span>
+                            ) : remoteState?.outcome === 'error' ? (
+                              <span className="text-slate-600 dark:text-slate-400">
+                                Sin verificar (error de consulta)
+                              </span>
+                            ) : remoteState?.outcome === 'missing' ? (
+                              <span className="text-slate-600 dark:text-slate-400">
+                                Carpeta no encontrada aún en esta rama
+                              </span>
+                            ) : (
+                              <span className="text-slate-600 dark:text-slate-400">
+                                Sin verificar todavía en esta sesión
+                              </span>
+                            )}
+                          </div>
+                        </div>
+
+                        {syncDisplay.isRemoteAhead && syncDisplay.remoteCommit ? (
+                          <div
+                            className={`rounded-md border p-3 text-xs space-y-1 ${
+                              syncDisplay.hasConflict
+                                ? 'bg-red-50/80 dark:bg-red-950/40 border-red-200 dark:border-red-800/70 text-red-950 dark:text-red-200'
+                                : 'bg-blue-50/80 dark:bg-blue-950/40 border-blue-200 dark:border-blue-800/70 text-blue-950 dark:text-blue-200'
+                            }`}
+                          >
+                            <p className="font-medium leading-snug">
+                              {syncDisplay.remoteCommit.message}
+                            </p>
+                            <p
+                              className={`text-[11px] font-mono ${
+                                syncDisplay.hasConflict
+                                  ? 'text-red-800/90 dark:text-red-300/90'
+                                  : 'text-blue-800/90 dark:text-blue-300/90'
+                              }`}
+                            >
+                              Commit remoto: {syncDisplay.remoteCommit.shortSha}
+                              {syncDisplay.remoteCommit.date
+                                ? ` · ${formatRelativeDateEs(
+                                    syncDisplay.remoteCommit.date
+                                  )}`
+                                : ''}
+                              {syncDisplay.remoteCommit.author
+                                ? ` · ${syncDisplay.remoteCommit.author}`
+                                : ''}
+                            </p>
+                          </div>
+                        ) : syncDisplay.errorMessage ? (
+                          <p className="text-[11px] text-slate-600 dark:text-slate-400 leading-relaxed">
+                            {syncDisplay.errorMessage}
+                          </p>
+                        ) : syncDisplay.status === 'synced_verified' &&
+                          syncDisplay.remoteCommit ? (
+                          <p className="text-[11px] text-slate-500 dark:text-slate-400 font-mono">
+                            Commit remoto: {syncDisplay.remoteCommit.shortSha}
+                            {syncDisplay.remoteCommit.date
+                              ? ` · ${formatRelativeDateEs(
+                                  syncDisplay.remoteCommit.date
+                                )}`
+                              : ''}
                           </p>
                         ) : (
-                          <p>
-                            No hay modificaciones locales desde la última
-                            sincronización.
+                          <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                            {syncDisplay.description}
                           </p>
                         )}
-
-                        <p className="text-[11px] text-slate-500 dark:text-slate-400 font-mono">
-                          {localSummary.lastSyncSha && !projectTargetChanged
-                            ? `Último commit: ${localSummary.lastSyncSha.slice(
-                                0,
-                                7
-                              )} · `
-                            : ''}
-                          Ruta: /projects/{projectId}/
-                        </p>
                       </div>
                     </div>
                   )}
@@ -1761,28 +1944,57 @@ export function GitHubSyncModal({
 
                   {/* Primary Push / Pull Action Buttons */}
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1">
-                    <button
-                      type="button"
-                      onClick={() => void handlePush(false)}
-                      disabled={Boolean(syncingAction)}
-                      className="inline-flex items-center justify-center gap-2 px-4 py-2.5 text-sm font-medium text-white bg-blue-600 hover:bg-blue-700 rounded-lg transition-colors disabled:opacity-50 whitespace-nowrap"
-                    >
-                      <UploadCloud className="w-4 h-4" />
-                      {syncingAction === 'push'
-                        ? 'Subiendo...'
-                        : 'Subir (Push)'}
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => void handlePullSingle(false)}
-                      disabled={Boolean(syncingAction)}
-                      className="inline-flex items-center justify-center gap-2 px-4 py-2.5 text-sm font-medium text-slate-800 dark:text-slate-200 bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-700 rounded-lg transition-colors disabled:opacity-50 whitespace-nowrap"
-                    >
-                      <DownloadCloud className="w-4 h-4" />
-                      {syncingAction === 'pull'
-                        ? 'Descargando...'
-                        : 'Descargar (Pull)'}
-                    </button>
+                    {syncDisplay.isRemoteAhead ? (
+                      <>
+                        <button
+                          type="button"
+                          onClick={() => void handlePullSingle(false)}
+                          disabled={Boolean(syncingAction)}
+                          className="inline-flex items-center justify-center gap-2 px-4 py-2.5 text-sm font-medium text-white bg-blue-600 hover:bg-blue-700 rounded-lg transition-colors disabled:opacity-50 whitespace-nowrap"
+                        >
+                          <DownloadCloud className="w-4 h-4" />
+                          {syncingAction === 'pull'
+                            ? 'Descargando...'
+                            : 'Descargar (Pull)'}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => void handlePush(false)}
+                          disabled={Boolean(syncingAction)}
+                          className="inline-flex items-center justify-center gap-2 px-4 py-2.5 text-sm font-medium text-slate-800 dark:text-slate-200 bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-700 rounded-lg transition-colors disabled:opacity-50 whitespace-nowrap"
+                        >
+                          <UploadCloud className="w-4 h-4" />
+                          {syncingAction === 'push'
+                            ? 'Subiendo...'
+                            : 'Subir (Push)'}
+                        </button>
+                      </>
+                    ) : (
+                      <>
+                        <button
+                          type="button"
+                          onClick={() => void handlePush(false)}
+                          disabled={Boolean(syncingAction)}
+                          className="inline-flex items-center justify-center gap-2 px-4 py-2.5 text-sm font-medium text-white bg-blue-600 hover:bg-blue-700 rounded-lg transition-colors disabled:opacity-50 whitespace-nowrap"
+                        >
+                          <UploadCloud className="w-4 h-4" />
+                          {syncingAction === 'push'
+                            ? 'Subiendo...'
+                            : 'Subir (Push)'}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => void handlePullSingle(false)}
+                          disabled={Boolean(syncingAction)}
+                          className="inline-flex items-center justify-center gap-2 px-4 py-2.5 text-sm font-medium text-slate-800 dark:text-slate-200 bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-700 rounded-lg transition-colors disabled:opacity-50 whitespace-nowrap"
+                        >
+                          <DownloadCloud className="w-4 h-4" />
+                          {syncingAction === 'pull'
+                            ? 'Descargando...'
+                            : 'Descargar (Pull)'}
+                        </button>
+                      </>
+                    )}
                   </div>
                 </div>
               )
