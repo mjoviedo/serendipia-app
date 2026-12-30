@@ -95,6 +95,14 @@ interface CapacitorPluginRegistry {
       readTimeout?: number;
       responseType?: 'text' | 'json' | 'arraybuffer' | 'blob';
     }) => Promise<CapacitorHttpResponse>;
+    post?: (options: {
+      url: string;
+      headers?: Record<string, string>;
+      data?: unknown;
+      connectTimeout?: number;
+      readTimeout?: number;
+      responseType?: 'text' | 'json' | 'arraybuffer' | 'blob';
+    }) => Promise<CapacitorHttpResponse>;
   };
 }
 

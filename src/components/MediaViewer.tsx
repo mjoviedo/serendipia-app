@@ -242,7 +242,8 @@ export function MediaViewer({
       setLoadingTranscript(true);
       setTranscriptError(null);
       try {
-        const res = await fetchYouTubeTranscript(youtubeVideoId, lang);
+        const safeLang = lang && lang !== 'local' ? lang : undefined;
+        const res = await fetchYouTubeTranscript(youtubeVideoId, safeLang);
         if (res.transcript) {
           await updateSourceYoutubeTranscript(source.id, res.transcript);
           if (!silent) {

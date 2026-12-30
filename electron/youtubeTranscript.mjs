@@ -180,6 +180,34 @@ function pickPreferredTrack(tracks, preferredLang) {
   return tracks[0];
 }
 
+const MAX_CAPTION_REDIRECTS = 3;
+
+async function fetchUrlWithValidatedRedirects(rawUrl, userAgent) {
+  let currentUrl = rawUrl;
+  for (let hop = 0; hop <= MAX_CAPTION_REDIRECTS; hop++) {
+    const safeUrl = validateCaptionUrl(currentUrl);
+    const res = await fetch(safeUrl.toString(), {
+      method: 'GET',
+      redirect: 'manual',
+      signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+      headers: {
+        'User-Agent':
+          userAgent ||
+          'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/135.0.0.0 Safari/537.36',
+        'Accept-Language': 'es-AR,es;q=0.9,en;q=0.8',
+      },
+    });
+    if (res.status >= 300 && res.status < 400) {
+      const location = res.headers.get('location');
+      if (!location) return null;
+      currentUrl = new URL(location, safeUrl).toString();
+      continue;
+    }
+    return res;
+  }
+  return null;
+}
+
 async function fetchCaptionBodyFromUrl(rawUrl, userAgent) {
   const candidates = [rawUrl];
   try {
@@ -188,25 +216,20 @@ async function fetchCaptionBodyFromUrl(rawUrl, userAgent) {
       asJson3.searchParams.set('fmt', 'json3');
       candidates.push(asJson3.toString());
     }
+    const asVtt = validateCaptionUrl(rawUrl);
+    asVtt.searchParams.set('fmt', 'vtt');
+    candidates.push(asVtt.toString());
   } catch {
     return '';
   }
 
+  const seen = new Set();
   for (const candidate of candidates) {
+    if (seen.has(candidate)) continue;
+    seen.add(candidate);
     try {
-      const safeUrl = validateCaptionUrl(candidate);
-      const res = await fetch(safeUrl.toString(), {
-        method: 'GET',
-        redirect: 'manual',
-        signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
-        headers: {
-          'User-Agent':
-            userAgent ||
-            'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36',
-          'Accept-Language': 'es-AR,es;q=0.9,en;q=0.8',
-        },
-      });
-      if (!res.ok) continue;
+      const res = await fetchUrlWithValidatedRedirects(candidate, userAgent);
+      if (!res || !res.ok) continue;
       const body = await readTextWithLimit(res, 2 * 1024 * 1024);
       if (body && body.trim().length > 0) {
         return body;
@@ -218,7 +241,12 @@ async function fetchCaptionBodyFromUrl(rawUrl, userAgent) {
   return '';
 }
 
-async function fetchViaInnertubeClient(videoId, clientConfig, userAgent) {
+async function fetchViaInnertubeClient(
+  videoId,
+  clientConfig,
+  userAgent,
+  extraHeaders = {}
+) {
   const response = await fetch(
     'https://www.youtube.com/youtubei/v1/player?prettyPrint=false',
     {
@@ -229,9 +257,12 @@ async function fetchViaInnertubeClient(videoId, clientConfig, userAgent) {
         'Content-Type': 'application/json',
         'User-Agent': userAgent,
         'Accept-Language': 'es-AR,es;q=0.9,en;q=0.8',
+        ...extraHeaders,
       },
       body: JSON.stringify({
         videoId,
+        contentCheckOk: true,
+        racyCheckOk: true,
         context: {
           client: clientConfig,
         },
@@ -289,10 +320,12 @@ export async function fetchYouTubeTranscriptPayload(rawVideoId, rawLang) {
   let preferredLang;
   if (typeof rawLang === 'string' && rawLang.trim()) {
     const candidate = rawLang.trim();
-    if (!LANG_CODE_RE.test(candidate)) {
-      throw new Error('Código de idioma de subtítulos inválido.');
+    if (candidate !== 'local') {
+      if (!LANG_CODE_RE.test(candidate)) {
+        throw new Error('Código de idioma de subtítulos inválido.');
+      }
+      preferredLang = candidate;
     }
-    preferredLang = candidate;
   }
 
   const strategies = [
@@ -308,28 +341,83 @@ export async function fetchYouTubeTranscriptPayload(rawVideoId, rawLang) {
             hl: 'es',
             gl: 'AR',
           },
-          'com.google.android.youtube/20.10.38 (Linux; U; Android 14; es_AR) gzip'
+          'com.google.android.youtube/20.10.38 (Linux; U; Android 14; es_AR) gzip',
+          {
+            'X-YouTube-Client-Name': '3',
+            'X-YouTube-Client-Version': '20.10.38',
+          }
+        ),
+    },
+    {
+      name: 'ANDROID_21',
+      ua: 'com.google.android.youtube/21.03.36 (Linux; U; Android 15; es_AR) gzip',
+      run: () =>
+        fetchViaInnertubeClient(
+          videoId,
+          {
+            clientName: 'ANDROID',
+            clientVersion: '21.03.36',
+            androidSdkVersion: 35,
+            hl: 'es',
+            gl: 'AR',
+          },
+          'com.google.android.youtube/21.03.36 (Linux; U; Android 15; es_AR) gzip',
+          {
+            'X-YouTube-Client-Name': '3',
+            'X-YouTube-Client-Version': '21.03.36',
+          }
+        ),
+    },
+    {
+      name: 'IOS',
+      ua: 'com.google.ios.youtube/20.10.4 (iPhone16,2; U; CPU iOS 18_3_2 like Mac OS X;)',
+      run: () =>
+        fetchViaInnertubeClient(
+          videoId,
+          {
+            clientName: 'IOS',
+            clientVersion: '20.10.4',
+            deviceMake: 'Apple',
+            deviceModel: 'iPhone16,2',
+            osName: 'iPhone',
+            osVersion: '18.3.2.22D82',
+            hl: 'es',
+            gl: 'AR',
+          },
+          'com.google.ios.youtube/20.10.4 (iPhone16,2; U; CPU iOS 18_3_2 like Mac OS X;)',
+          {
+            'X-YouTube-Client-Name': '5',
+            'X-YouTube-Client-Version': '20.10.4',
+          }
         ),
     },
     {
       name: 'ANDROID_VR',
-      ua: 'com.google.android.apps.youtube.vr.oculus/1.56.21 (Linux; U; Android 12; en_US; Quest 3)',
+      ua: 'com.google.android.apps.youtube.vr.oculus/1.60.19 (Linux; U; Android 12L; eureka-user Build/SQ3A.220605.009.A1) gzip',
       run: () =>
         fetchViaInnertubeClient(
           videoId,
           {
             clientName: 'ANDROID_VR',
-            clientVersion: '1.56.21',
+            clientVersion: '1.60.19',
+            deviceMake: 'Oculus',
             deviceModel: 'Quest 3',
+            osName: 'Android',
+            osVersion: '12L',
+            androidSdkVersion: 32,
             hl: 'es',
             gl: 'AR',
           },
-          'com.google.android.apps.youtube.vr.oculus/1.56.21 (Linux; U; Android 12; en_US; Quest 3)'
+          'com.google.android.apps.youtube.vr.oculus/1.60.19 (Linux; U; Android 12L; eureka-user Build/SQ3A.220605.009.A1) gzip',
+          {
+            'X-YouTube-Client-Name': '28',
+            'X-YouTube-Client-Version': '1.60.19',
+          }
         ),
     },
     {
       name: 'WEB_WATCH',
-      ua: 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36',
+      ua: 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/135.0.0.0 Safari/537.36',
       run: () => fetchViaWatchPage(videoId),
     },
   ];
@@ -381,7 +469,7 @@ export async function fetchYouTubeTranscriptPayload(rawVideoId, rawLang) {
       ok: false,
       botCheck: true,
       error:
-        'YouTube solicitó verificación anti-bot desde esta conexión o servidor. Si estás usando la app web en la nube, probá abrir el video en la app de escritorio (Electron) o cargá el archivo .SRT / .VTT manualmente.',
+        'YouTube bloqueó la consulta automática desde este servidor en la nube (verificación anti-bot por IP). Usá «Pegar transcripción de YouTube» o cargá un archivo .SRT / .VTT; en la app de escritorio (Electron) o móvil funciona desde tu propia conexión.',
     };
   }
 
@@ -390,7 +478,7 @@ export async function fetchYouTubeTranscriptPayload(rawVideoId, rawLang) {
       ok: false,
       noCaptions: true,
       error:
-        'Se detectaron subtítulos en el video, pero YouTube restringió su descarga directa desde esta conexión. Podés probar en la app de escritorio (Electron) o cargar un archivo .SRT / .VTT.',
+        'Se detectaron subtítulos en el video, pero YouTube restringió su descarga directa desde este servidor. Usá «Pegar transcripción de YouTube», cargá un archivo .SRT / .VTT o probá desde la app de escritorio (Electron) o móvil.',
     };
   }
 

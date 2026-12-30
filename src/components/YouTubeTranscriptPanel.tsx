@@ -216,9 +216,10 @@ export function YouTubeTranscriptPanel({
     window.getSelection()?.removeAllRanges();
   };
 
-  const handleMouseUpInTranscript = () => {
+  const captureSelectionFromTranscript = useRef<() => void>(() => {});
+  captureSelectionFromTranscript.current = () => {
     const selection = window.getSelection();
-    if (!selection || selection.isCollapsed) {
+    if (!selection || selection.rangeCount === 0 || selection.isCollapsed) {
       return;
     }
     const selectedText = selection.toString().replace(/\s+/g, ' ').trim();
@@ -251,6 +252,27 @@ export function YouTubeTranscriptPanel({
       text: selectedText,
     });
   };
+
+  const handleMouseUpInTranscript = () => {
+    captureSelectionFromTranscript.current();
+  };
+
+  // Support mobile/touch text selection where mouseup does not fire reliably
+  useEffect(() => {
+    if (!cues.length || showPasteBox) return;
+    let timer: number | null = null;
+    const onSelectionChange = () => {
+      if (timer !== null) window.clearTimeout(timer);
+      timer = window.setTimeout(() => {
+        captureSelectionFromTranscript.current();
+      }, 180);
+    };
+    document.addEventListener('selectionchange', onSelectionChange);
+    return () => {
+      if (timer !== null) window.clearTimeout(timer);
+      document.removeEventListener('selectionchange', onSelectionChange);
+    };
+  }, [cues.length, showPasteBox]);
 
   const handleQuickSave = async () => {
     if (!selectionDraft) return;
@@ -338,7 +360,13 @@ export function YouTubeTranscriptPanel({
             </button>
             <button
               type="button"
-              onClick={() => onRetryFetch(transcript?.languageCode)}
+              onClick={() =>
+                onRetryFetch(
+                  transcript?.languageCode && transcript.languageCode !== 'local'
+                    ? transcript.languageCode
+                    : undefined
+                )
+              }
               disabled={loading}
               title="Buscar o actualizar subtítulos de YouTube"
               aria-label="Buscar o actualizar subtítulos de YouTube"
@@ -506,6 +534,9 @@ export function YouTubeTranscriptPanel({
       <div
         ref={listRef}
         onMouseUp={handleMouseUpInTranscript}
+        onTouchEnd={() => {
+          window.setTimeout(() => captureSelectionFromTranscript.current(), 120);
+        }}
         className="flex-1 overflow-y-auto qda-scroll p-2 space-y-0.5"
       >
         {showPasteBox ? (
@@ -713,7 +744,7 @@ export function YouTubeTranscriptPanel({
                   onClick={(e) => handleCueQuoteClick(cue, e)}
                   title="Usar esta línea en el creador de citas"
                   aria-label="Citar esta línea"
-                  className="opacity-0 group-hover:opacity-100 focus:opacity-100 p-1 text-slate-400 hover:text-blue-600 dark:hover:text-blue-400 rounded transition-opacity shrink-0"
+                  className="opacity-70 lg:opacity-0 lg:group-hover:opacity-100 focus:opacity-100 p-1 text-slate-400 hover:text-blue-600 dark:hover:text-blue-400 rounded transition-opacity shrink-0"
                 >
                   <BookmarkPlus className="w-3.5 h-3.5" />
                 </button>
