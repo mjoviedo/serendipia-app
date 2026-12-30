@@ -38,6 +38,7 @@ import {
   importProjectBackup,
 } from '../utils/projectBackup';
 import { ConfirmDialog } from './ConfirmDialog';
+import { GitHubSetupGuideModal } from './GitHubSetupGuideModal';
 import { GitHubSyncModal } from './GitHubSyncModal';
 import { useTheme } from './ThemeProvider';
 import { useToast } from './ToastProvider';
@@ -68,6 +69,7 @@ export function ProjectSelector({ onOpenProject }: ProjectSelectorProps) {
   const [projectToDelete, setProjectToDelete] = useState<Project | null>(null);
   const [seedingDemo, setSeedingDemo] = useState(false);
   const [githubModalOpen, setGithubModalOpen] = useState(false);
+  const [githubGuideOpen, setGithubGuideOpen] = useState(false);
   const [statusRefreshToken, setStatusRefreshToken] = useState(0);
   const [importingBackup, setImportingBackup] = useState(false);
   const [exportingProjectId, setExportingProjectId] = useState<string | null>(null);
@@ -336,6 +338,14 @@ export function ProjectSelector({ onOpenProject }: ProjectSelectorProps) {
               Organizá fuentes de texto, resaltá citas clave, asigná códigos y
               redactá memos. Todo queda almacenado en tu navegador sin conexión.
             </p>
+            <button
+              type="button"
+              onClick={() => setGithubGuideOpen(true)}
+              className="mt-2.5 inline-flex items-center gap-1.5 text-xs font-medium text-blue-600 dark:text-blue-400 hover:underline underline-offset-2 transition-colors"
+            >
+              <GitBranch className="w-3.5 h-3.5 shrink-0" />
+              Tutorial: cómo crear y configurar un repositorio en GitHub
+            </button>
           </div>
 
           <div className="flex flex-wrap items-center gap-2 shrink-0">
@@ -720,6 +730,24 @@ export function ProjectSelector({ onOpenProject }: ProjectSelectorProps) {
                 />
               </div>
 
+              {!editingProject && (
+                <div className="rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50/80 dark:bg-slate-800/40 px-3.5 py-2.5 flex items-center justify-between gap-3">
+                  <div className="flex items-start gap-2 min-w-0 text-xs text-slate-600 dark:text-slate-400">
+                    <GitBranch className="w-3.5 h-3.5 text-slate-500 dark:text-slate-400 shrink-0 mt-0.5" />
+                    <span>
+                      ¿Querés sincronizar este proyecto con GitHub?{' '}
+                      <button
+                        type="button"
+                        onClick={() => setGithubGuideOpen(true)}
+                        className="font-medium text-blue-600 dark:text-blue-400 hover:underline underline-offset-2"
+                      >
+                        Ver tutorial paso a paso
+                      </button>
+                    </span>
+                  </div>
+                </div>
+              )}
+
               <div className="flex items-center justify-end gap-2.5 pt-2">
                 <button
                   type="button"
@@ -763,6 +791,15 @@ export function ProjectSelector({ onOpenProject }: ProjectSelectorProps) {
           setStatusRefreshToken((t) => t + 1);
         }}
         onOpenProject={onOpenProject}
+      />
+
+      <GitHubSetupGuideModal
+        open={githubGuideOpen}
+        onClose={() => setGithubGuideOpen(false)}
+        onOpenGitHubSync={() => {
+          setModalOpen(false);
+          setGithubModalOpen(true);
+        }}
       />
     </div>
   );

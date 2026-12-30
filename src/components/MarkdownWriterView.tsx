@@ -31,6 +31,7 @@ import {
   IndentDecrease,
   IndentIncrease,
   Italic,
+  Link2,
   List,
   ListOrdered,
   Minus,
@@ -264,6 +265,17 @@ export function MarkdownWriterView({
   const imageUploadInputRef = useRef<HTMLInputElement | null>(null);
   const sidebarImageInputRef = useRef<HTMLInputElement | null>(null);
 
+  // Insert / edit link modal state
+  const [insertLinkModalOpen, setInsertLinkModalOpen] = useState(false);
+  const [linkUrlDraft, setLinkUrlDraft] = useState('');
+  const [linkTextDraft, setLinkTextDraft] = useState('');
+  const [linkError, setLinkError] = useState<string | null>(null);
+  const [isEditingExistingLink, setIsEditingExistingLink] = useState(false);
+  const linkSelectionRef = useRef<{ start: number; end: number }>({
+    start: 0,
+    end: 0,
+  });
+
   // Draft folders & drag-and-drop state
   const [draftSearchQuery, setDraftSearchQuery] = useState('');
   const [collapsedFolderIds, setCollapsedFolderIds] = useState<Set<string>>(
@@ -300,7 +312,12 @@ export function MarkdownWriterView({
   const exportMenuRef = useRef<HTMLDivElement | null>(null);
   const itemMenuRef = useRef<HTMLDivElement | null>(null);
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
+  const previewScrollRef = useRef<HTMLDivElement | null>(null);
   const richEditorRef = useRef<RichMarkdownPreviewEditorHandle | null>(null);
+  const pendingDraftFocusRef = useRef<{
+    draftId: string;
+    position: 'start' | 'after-title';
+  } | null>(null);
   const lastSelectionRef = useRef<{ start: number; end: number }>({
     start: 0,
     end: 0,
@@ -432,6 +449,31 @@ export function MarkdownWriterView({
     [flushPendingSave]
   );
 
+  // Focus and scroll the viewer into newly created drafts once mounted and hydrated
+  useEffect(() => {
+    const pending = pendingDraftFocusRef.current;
+    if (!pending || activeDraft?.id !== pending.draftId) return;
+    pendingDraftFocusRef.current = null;
+
+    const rafId = window.requestAnimationFrame(() => {
+      if (previewScrollRef.current) {
+        previewScrollRef.current.scrollTop = 0;
+      }
+      if (viewMode === 'preview') {
+        richEditorRef.current?.focusDocument(pending.position);
+      } else if (textareaRef.current) {
+        const ta = textareaRef.current;
+        ta.focus();
+        const pos = pending.position === 'start' ? 0 : ta.value.length;
+        ta.setSelectionRange(pos, pos);
+        ta.scrollTop = 0;
+        lastSelectionRef.current = { start: pos, end: pos };
+      }
+    });
+
+    return () => window.cancelAnimationFrame(rafId);
+  }, [activeDraft?.id, contentValue, viewMode]);
+
   const handleSelectDraft = async (draft: Draft) => {
     if (draft.id === activeDraftId) {
       setMobileTab('editor');
@@ -443,6 +485,10 @@ export function MarkdownWriterView({
     setContentValue(draft.markdownContent);
     setSaveState('saved');
     setMobileTab('editor');
+    window.requestAnimationFrame(() => {
+      if (previewScrollRef.current) previewScrollRef.current.scrollTop = 0;
+      if (textareaRef.current) textareaRef.current.scrollTop = 0;
+    });
   };
 
   const sourceById = useMemo(
@@ -652,6 +698,10 @@ export function MarkdownWriterView({
         return next;
       });
     }
+    pendingDraftFocusRef.current = {
+      draftId: created.id,
+      position: 'after-title',
+    };
     setActiveDraftId(created.id);
     setTitleValue(created.title);
     setContentValue(created.markdownContent);
@@ -679,6 +729,10 @@ export function MarkdownWriterView({
       title: `Informe — ${projectName}`,
       markdownContent: generated,
     });
+    pendingDraftFocusRef.current = {
+      draftId: created.id,
+      position: 'start',
+    };
     setActiveDraftId(created.id);
     setTitleValue(created.title);
     setContentValue(created.markdownContent);
@@ -1443,6 +1497,95 @@ export function MarkdownWriterView({
     }
     void insertSnippetAtCursor('---');
   }, [activeDraftId, viewMode, insertSnippetAtCursor]);
+
+  const handleOpenLinkModal = useCallback(() => {
+    if (!activeDraftId) return;
+    setLinkError(null);
+    if (viewMode === 'preview' && richEditorRef.current) {
+      const info = richEditorRef.current.getSelectedLinkInfo();
+      setLinkTextDraft(info.text);
+      setLinkUrlDraft(info.href);
+      setIsEditingExistingLink(info.isEditingExisting);
+    } else {
+      const el = textareaRef.current;
+      const start = el ? el.selectionStart : lastSelectionRef.current.start;
+      const end = el ? el.selectionEnd : lastSelectionRef.current.end;
+      const clampedStart = Math.max(0, Math.min(start, contentValue.length));
+      const clampedEnd = Math.max(clampedStart, Math.min(end, contentValue.length));
+      linkSelectionRef.current = { start: clampedStart, end: clampedEnd };
+      setLinkTextDraft(contentValue.slice(clampedStart, clampedEnd));
+      setLinkUrlDraft('');
+      setIsEditingExistingLink(false);
+    }
+    setInsertLinkModalOpen(true);
+  }, [activeDraftId, viewMode, contentValue]);
+
+  const normalizeLinkUrl = (raw: string): { url?: string; error?: string } => {
+    const trimmed = raw.trim();
+    if (!trimmed) {
+      return { error: 'Ingresá una URL para el enlace.' };
+    }
+    if (/^(javascript|data|vbscript):/i.test(trimmed)) {
+      return { error: 'El protocolo de la URL no está permitido.' };
+    }
+    if (/^(https?:|mailto:|#|\/)/i.test(trimmed)) {
+      return { url: trimmed };
+    }
+    if (!trimmed.includes(':') && /\S+\.\S+/.test(trimmed)) {
+      return { url: `https://${trimmed}` };
+    }
+    return {
+      error: 'Usá una URL válida (por ejemplo, https://ejemplo.com o mailto:correo@ejemplo.com).',
+    };
+  };
+
+  const handleInsertLinkSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!activeDraftId) return;
+    const { url, error } = normalizeLinkUrl(linkUrlDraft);
+    if (error || !url) {
+      setLinkError(error || 'URL inválida.');
+      return;
+    }
+    const label = linkTextDraft.trim() || url;
+    setInsertLinkModalOpen(false);
+    setLinkError(null);
+
+    if (viewMode === 'preview') {
+      window.requestAnimationFrame(() => {
+        richEditorRef.current?.insertOrUpdateLink(url, label);
+      });
+      return;
+    }
+
+    const { start, end } = linkSelectionRef.current;
+    const safeLabel = label.replace(/\[/g, '\\[').replace(/\]/g, '\\]');
+    const markdownLink = `[${safeLabel}](${url})`;
+    const nextContent =
+      contentValue.slice(0, start) + markdownLink + contentValue.slice(end);
+    const cursorPos = start + markdownLink.length;
+    setContentValue(nextContent);
+    scheduleSave(activeDraftId, titleValue, nextContent);
+    lastSelectionRef.current = { start: cursorPos, end: cursorPos };
+
+    window.requestAnimationFrame(() => {
+      const ta = textareaRef.current;
+      if (ta) {
+        ta.focus();
+        ta.setSelectionRange(cursorPos, cursorPos);
+      }
+    });
+  };
+
+  const handleRemoveLink = () => {
+    setInsertLinkModalOpen(false);
+    setLinkError(null);
+    if (viewMode === 'preview') {
+      window.requestAnimationFrame(() => {
+        richEditorRef.current?.removeActiveLink();
+      });
+    }
+  };
 
   const handleExportDoc = async () => {
     setExportMenuOpen(false);
@@ -3048,16 +3191,26 @@ export function MarkdownWriterView({
                 <button
                   type="button"
                   onMouseDown={(e) => e.preventDefault()}
+                  onClick={handleOpenLinkModal}
+                  title="Insertar enlace"
+                  aria-label="Insertar enlace"
+                  className="p-1.5 rounded text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 shrink-0"
+                >
+                  <Link2 className="w-3.5 h-3.5" />
+                </button>
+                <button
+                  type="button"
+                  onMouseDown={(e) => e.preventDefault()}
                   onClick={() => {
                     setImageAltDraft('');
                     setExternalImageUrlDraft('');
                     setInsertImageModalOpen(true);
                   }}
                   title="Insertar imagen desde archivo o del proyecto"
-                  className="inline-flex items-center gap-1 px-2 py-1 rounded text-xs font-medium text-blue-600 dark:text-blue-400 hover:bg-blue-50 dark:hover:bg-blue-950/60 shrink-0 whitespace-nowrap"
+                  aria-label="Insertar imagen"
+                  className="p-1.5 rounded text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 shrink-0"
                 >
                   <ImagePlus className="w-3.5 h-3.5" />
-                  <span className="hidden sm:inline">Imagen</span>
                 </button>
               </div>
 
@@ -3095,6 +3248,7 @@ export function MarkdownWriterView({
 
                 {viewMode !== 'edit' && (
                   <div
+                    ref={previewScrollRef}
                     className={`${
                       viewMode === 'split'
                         ? 'hidden md:block md:w-1/2'
@@ -3588,6 +3742,114 @@ export function MarkdownWriterView({
           </div>
         </aside>
       </div>
+
+      {/* Insert / Edit Link Modal */}
+      {insertLinkModalOpen && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/45 dark:bg-slate-950/75 backdrop-blur-[1px] p-4"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="insert-link-modal-title"
+          onClick={() => setInsertLinkModalOpen(false)}
+        >
+          <form
+            onSubmit={handleInsertLinkSubmit}
+            onClick={(e) => e.stopPropagation()}
+            className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl shadow-xl max-w-md w-full p-5 space-y-4"
+          >
+            <div className="flex items-center justify-between gap-3 pb-3 border-b border-slate-100 dark:border-slate-800">
+              <h3
+                id="insert-link-modal-title"
+                className="text-sm font-semibold text-slate-900 dark:text-slate-100"
+              >
+                {isEditingExistingLink ? 'Editar enlace' : 'Insertar enlace'}
+              </h3>
+              <button
+                type="button"
+                onClick={() => setInsertLinkModalOpen(false)}
+                aria-label="Cerrar"
+                className="p-1 text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 rounded-md"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="space-y-3">
+              <div>
+                <label
+                  htmlFor="insert-link-text"
+                  className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1"
+                >
+                  Texto del enlace
+                </label>
+                <input
+                  id="insert-link-text"
+                  type="text"
+                  value={linkTextDraft}
+                  onChange={(e) => setLinkTextDraft(e.target.value)}
+                  placeholder="Ej: Sitio del proyecto"
+                  className="w-full px-3 py-2 text-xs bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-lg text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-blue-600/20 focus:border-blue-600"
+                />
+              </div>
+
+              <div>
+                <label
+                  htmlFor="insert-link-url"
+                  className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1"
+                >
+                  URL
+                </label>
+                <input
+                  id="insert-link-url"
+                  type="text"
+                  autoFocus
+                  value={linkUrlDraft}
+                  onChange={(e) => {
+                    setLinkUrlDraft(e.target.value);
+                    if (linkError) setLinkError(null);
+                  }}
+                  placeholder="https://ejemplo.com"
+                  className="w-full px-3 py-2 text-xs bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-lg text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-blue-600/20 focus:border-blue-600"
+                />
+                {linkError && (
+                  <p className="text-[11px] text-red-600 dark:text-red-400 mt-1">
+                    {linkError}
+                  </p>
+                )}
+              </div>
+            </div>
+
+            <div className="flex items-center justify-between gap-2 pt-2 border-t border-slate-100 dark:border-slate-800">
+              <div>
+                {isEditingExistingLink && (
+                  <button
+                    type="button"
+                    onClick={handleRemoveLink}
+                    className="px-3 py-1.5 text-xs font-medium text-red-600 dark:text-red-400 hover:bg-red-50 dark:hover:bg-red-950/50 rounded-lg transition-colors"
+                  >
+                    Quitar enlace
+                  </button>
+                )}
+              </div>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => setInsertLinkModalOpen(false)}
+                  className="px-3 py-1.5 text-xs font-medium text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 rounded-lg transition-colors"
+                >
+                  Cancelar
+                </button>
+                <button
+                  type="submit"
+                  className="px-3.5 py-1.5 text-xs font-medium text-white bg-blue-600 hover:bg-blue-700 rounded-lg transition-colors"
+                >
+                  {isEditingExistingLink ? 'Guardar enlace' : 'Insertar enlace'}
+                </button>
+              </div>
+            </div>
+          </form>
+        </div>
+      )}
 
       {/* Insert Image Modal */}
       {insertImageModalOpen && (

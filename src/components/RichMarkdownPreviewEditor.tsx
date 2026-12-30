@@ -11,14 +11,24 @@ import {
   type MarkdownListBlock,
 } from '../utils/markdownReport';
 
+export interface SelectedLinkInfo {
+  text: string;
+  href: string;
+  isEditingExisting: boolean;
+}
+
 export interface RichMarkdownPreviewEditorHandle {
   focus: () => void;
+  focusDocument: (position: 'start' | 'after-title' | 'end') => void;
   applyHeading: (level: 1 | 2 | 3 | 4) => void;
   applyInlineFormat: (format: 'bold' | 'italic' | 'strike' | 'code') => void;
   toggleBlockquote: () => void;
   toggleList: (type: 'ul' | 'ol') => void;
   adjustIndent: (direction: 'indent' | 'outdent') => void;
   insertHorizontalRule: () => void;
+  getSelectedLinkInfo: () => SelectedLinkInfo;
+  insertOrUpdateLink: (href: string, label: string) => void;
+  removeActiveLink: () => void;
   insertMarkdownSnippet: (snippet: string) => void;
   scrollToHeading: (headingId: string) => boolean;
 }
@@ -43,7 +53,7 @@ function escapeHtml(text: string): string {
 
 function sanitizeHref(raw: string): string {
   const trimmed = raw.trim();
-  if (/^(https?:|mailto:)/i.test(trimmed)) return trimmed;
+  if (/^(https?:|mailto:|#|\/)/i.test(trimmed)) return trimmed;
   return '#';
 }
 
@@ -468,6 +478,7 @@ export const RichMarkdownPreviewEditor = forwardRef<
       return;
     }
     lastEmittedMarkdownRef.current = markdown;
+    savedRangeRef.current = null;
     root.innerHTML = markdownToEditableHtml(markdown, imageUrlBySourceId);
   }, [markdown, imageUrlBySourceId]);
 
@@ -496,11 +507,67 @@ export const RichMarkdownPreviewEditor = forwardRef<
     });
   }, [imageUrlBySourceId]);
 
+  const findAnchorAncestor = useCallback((node: Node | null): HTMLAnchorElement | null => {
+    const root = editorRef.current;
+    let curr: Node | null = node;
+    while (curr && curr !== root) {
+      if (
+        curr.nodeType === Node.ELEMENT_NODE &&
+        (curr as HTMLElement).tagName.toLowerCase() === 'a'
+      ) {
+        return curr as HTMLAnchorElement;
+      }
+      curr = curr.parentNode;
+    }
+    return null;
+  }, []);
+
   useImperativeHandle(
     ref,
     () => ({
       focus: () => {
         restoreSelection();
+      },
+      focusDocument: (position) => {
+        const root = editorRef.current;
+        if (!root) return;
+        root.focus();
+        const sel = window.getSelection();
+        if (!sel) return;
+        const range = document.createRange();
+
+        if (position === 'start') {
+          const firstBlock = root.firstElementChild;
+          if (firstBlock) {
+            range.setStart(firstBlock, 0);
+          } else {
+            range.setStart(root, 0);
+          }
+          range.collapse(true);
+        } else if (position === 'after-title') {
+          const firstEl = root.firstElementChild;
+          if (firstEl && /^h[1-4]$/i.test(firstEl.tagName)) {
+            let nextEl = firstEl.nextElementSibling;
+            if (!nextEl) {
+              const p = document.createElement('p');
+              p.appendChild(document.createElement('br'));
+              root.appendChild(p);
+              nextEl = p;
+            }
+            range.setStart(nextEl, 0);
+            range.collapse(true);
+          } else {
+            range.selectNodeContents(root);
+            range.collapse(false);
+          }
+        } else {
+          range.selectNodeContents(root);
+          range.collapse(false);
+        }
+
+        sel.removeAllRanges();
+        sel.addRange(range);
+        savedRangeRef.current = range.cloneRange();
       },
       applyHeading: (level) => {
         restoreSelection();
@@ -565,6 +632,101 @@ export const RichMarkdownPreviewEditor = forwardRef<
         captureSelection();
         emitMarkdown();
       },
+      getSelectedLinkInfo: () => {
+        captureSelection();
+        const root = editorRef.current;
+        const activeRange =
+          savedRangeRef.current &&
+          root &&
+          root.contains(savedRangeRef.current.commonAncestorContainer)
+            ? savedRangeRef.current
+            : null;
+        if (!activeRange) {
+          return { text: '', href: '', isEditingExisting: false };
+        }
+        const existingAnchor =
+          findAnchorAncestor(activeRange.startContainer) ||
+          findAnchorAncestor(activeRange.endContainer);
+        if (existingAnchor) {
+          const href = existingAnchor.getAttribute('href') || '';
+          return {
+            text: existingAnchor.textContent ?? '',
+            href: href === '#' ? '' : href,
+            isEditingExisting: true,
+          };
+        }
+        return {
+          text: activeRange.toString(),
+          href: '',
+          isEditingExisting: false,
+        };
+      },
+      insertOrUpdateLink: (href, label) => {
+        const root = editorRef.current;
+        if (!root) return;
+        const safeHref = sanitizeHref(href);
+        if (safeHref === '#' && !href.trim().startsWith('#')) return;
+        const finalLabel = label.trim() || href.trim();
+
+        restoreSelection();
+        const sel = window.getSelection();
+        if (!sel || sel.rangeCount === 0) return;
+
+        const range = sel.getRangeAt(0);
+        const existingAnchor =
+          findAnchorAncestor(range.startContainer) ||
+          findAnchorAncestor(range.endContainer);
+
+        let anchor: HTMLAnchorElement;
+        if (existingAnchor) {
+          existingAnchor.setAttribute('href', safeHref);
+          existingAnchor.setAttribute('target', '_blank');
+          existingAnchor.setAttribute('rel', 'noopener noreferrer');
+          existingAnchor.textContent = finalLabel;
+          anchor = existingAnchor;
+        } else {
+          anchor = document.createElement('a');
+          anchor.setAttribute('href', safeHref);
+          anchor.setAttribute('target', '_blank');
+          anchor.setAttribute('rel', 'noopener noreferrer');
+          anchor.textContent = finalLabel;
+          range.deleteContents();
+          range.insertNode(anchor);
+        }
+
+        const afterRange = document.createRange();
+        afterRange.setStartAfter(anchor);
+        afterRange.collapse(true);
+        sel.removeAllRanges();
+        sel.addRange(afterRange);
+        savedRangeRef.current = afterRange.cloneRange();
+
+        emitMarkdown();
+      },
+      removeActiveLink: () => {
+        const root = editorRef.current;
+        if (!root) return;
+        restoreSelection();
+        const sel = window.getSelection();
+        if (!sel || sel.rangeCount === 0) return;
+        const range = sel.getRangeAt(0);
+        const existingAnchor =
+          findAnchorAncestor(range.startContainer) ||
+          findAnchorAncestor(range.endContainer);
+        if (!existingAnchor || !existingAnchor.parentNode) return;
+
+        const textNode = document.createTextNode(existingAnchor.textContent ?? '');
+        existingAnchor.parentNode.replaceChild(textNode, existingAnchor);
+
+        const afterRange = document.createRange();
+        afterRange.setStartAfter(textNode);
+        afterRange.collapse(true);
+        sel.removeAllRanges();
+        sel.addRange(afterRange);
+        savedRangeRef.current = afterRange.cloneRange();
+
+        emitMarkdown();
+      },
       insertMarkdownSnippet: (snippet) => {
         const root = editorRef.current;
         if (!root) return;
@@ -627,7 +789,13 @@ export const RichMarkdownPreviewEditor = forwardRef<
         return false;
       },
     }),
-    [captureSelection, emitMarkdown, imageUrlBySourceId, restoreSelection]
+    [
+      captureSelection,
+      emitMarkdown,
+      findAnchorAncestor,
+      imageUrlBySourceId,
+      restoreSelection,
+    ]
   );
 
   const handleKeyDown = (e: React.KeyboardEvent<HTMLDivElement>) => {
