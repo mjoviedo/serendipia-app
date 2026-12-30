@@ -80,6 +80,26 @@ function getExpectedOrigin() {
   return APP_ORIGIN;
 }
 
+function isTrustedAppUrl(rawUrl) {
+  let parsed;
+  try {
+    parsed = new URL(String(rawUrl || ''));
+  } catch {
+    return false;
+  }
+  if (!app.isPackaged && process.env.SERENDIPIA_DEV_MODE === '1') {
+    return parsed.origin === getExpectedOrigin();
+  }
+  // Node's WHATWG URL parser returns "null" for .origin on custom schemes like app://,
+  // so validate protocol, host (including empty port), and credentials explicitly.
+  return (
+    parsed.protocol === `${APP_SCHEME}:` &&
+    parsed.host.toLowerCase() === APP_HOST &&
+    !parsed.username &&
+    !parsed.password
+  );
+}
+
 function assertTrustedIpcSender(event) {
   if (!mainWindow || event.sender !== mainWindow.webContents) {
     throw new Error('Solicitud IPC rechazada: emisor no autorizado.');
@@ -88,14 +108,7 @@ function assertTrustedIpcSender(event) {
   if (!frameUrl) {
     throw new Error('Solicitud IPC rechazada: origen vacío.');
   }
-  const expectedOrigin = getExpectedOrigin();
-  let frameOrigin = '';
-  try {
-    frameOrigin = new URL(frameUrl).origin;
-  } catch {
-    throw new Error('Solicitud IPC rechazada: origen inválido.');
-  }
-  if (frameOrigin !== expectedOrigin) {
+  if (!isTrustedAppUrl(frameUrl)) {
     throw new Error('Solicitud IPC rechazada: origen no autorizado.');
   }
 }
@@ -212,13 +225,8 @@ function createMainWindow() {
 
   // Prevent unexpected navigation away from the local application origin
   mainWindow.webContents.on('will-navigate', (event, targetUrl) => {
-    try {
-      const targetOrigin = new URL(targetUrl).origin;
-      if (targetOrigin === getExpectedOrigin()) {
-        return;
-      }
-    } catch {
-      // fall through and deny
+    if (isTrustedAppUrl(targetUrl)) {
+      return;
     }
     event.preventDefault();
     if (isAllowedExternalUrl(targetUrl)) {

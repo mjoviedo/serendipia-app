@@ -525,10 +525,19 @@ export async function fetchYouTubeTranscript(
       : undefined;
 
   if (isElectronApp() && window.serendipiaDesktop) {
-    rawResponse = await window.serendipiaDesktop.fetchYouTubeTranscript({
-      videoId: cleanId,
-      lang: safeLang,
-    });
+    try {
+      rawResponse = await window.serendipiaDesktop.fetchYouTubeTranscript({
+        videoId: cleanId,
+        lang: safeLang,
+      });
+    } catch (err) {
+      return {
+        error:
+          err instanceof Error && err.message
+            ? `Error interno de la app de escritorio al obtener subtítulos: ${err.message}`
+            : 'No se pudo obtener la transcripción desde la app de escritorio. Podés pegar la transcripción de YouTube o subir un archivo .SRT / .VTT.',
+      };
+    }
   } else if (isCapacitorApp()) {
     rawResponse = await fetchYouTubeTranscriptViaCapacitor(cleanId, safeLang);
   } else {
