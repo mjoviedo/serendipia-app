@@ -226,7 +226,7 @@ export function ProjectSelector({ onOpenProject }: ProjectSelectorProps) {
       <header className="bg-white dark:bg-slate-900 border-b border-slate-200 dark:border-slate-800 px-6 h-16 flex items-center justify-between gap-8 sticky top-0 z-30">
         <div className="flex items-center gap-2.5 whitespace-nowrap shrink-0">
           <img
-            src="/icon.png"
+            src={`${import.meta.env.BASE_URL}icon.png`}
             alt=""
             className="w-7 h-7 object-contain shrink-0 select-none"
             draggable={false}

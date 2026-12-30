@@ -1169,7 +1169,7 @@ function ConceptMapCanvas({
                   Sin elementos para mostrar
                 </p>
                 <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-1">
-                  Creá códigos, citas o memos en la vista Análisis para mapearlos acá.
+                  Creá códigos, citas o memos en la sección Fuentes para mapearlos acá.
                 </p>
               </div>
             ) : (

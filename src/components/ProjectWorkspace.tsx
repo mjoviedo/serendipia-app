@@ -22,6 +22,7 @@ import { resolveProjectGitHubConfig } from '../services/githubSync';
 import { sortDraftsByOrder } from '../utils/draftTree';
 import { sortSourcesByOrder } from '../utils/sourceTree';
 import { AnalysisPanel, type AnalysisTab } from './AnalysisPanel';
+import { AnalysisView } from './AnalysisView';
 import { ConceptMapView } from './ConceptMapView';
 import { DocumentViewer } from './DocumentViewer';
 import { GitHubSyncModal } from './GitHubSyncModal';
@@ -115,8 +116,8 @@ export function ProjectWorkspace({
   );
 
   const [workspaceView, setWorkspaceView] = useState<
-    'analysis' | 'concept-map' | 'writer'
-  >('analysis');
+    'sources' | 'analysis' | 'concept-map' | 'writer'
+  >('sources');
   const [activeSourceId, setActiveSourceId] = useState<string | null>(null);
   const [selectedQuotationId, setSelectedQuotationId] = useState<string | null>(
     null
@@ -250,7 +251,7 @@ export function ProjectWorkspace({
   }, [githubModalOpen, searchModalOpen]);
 
   const handleSelectSource = (sourceId: string) => {
-    setWorkspaceView('analysis');
+    setWorkspaceView('sources');
     setActiveSourceId(sourceId);
     setSelectedQuotationId(null);
     setMobilePane('reader');
@@ -265,14 +266,14 @@ export function ProjectWorkspace({
   };
 
   const handleSelectAndScrollQuotation = (quotationId: string) => {
-    setWorkspaceView('analysis');
+    setWorkspaceView('sources');
     setSelectedQuotationId(quotationId);
     setScrollTrigger((n) => n + 1);
     setMobilePane('reader');
   };
 
   const handleNavigateToQuotation = (sourceId: string, quotationId: string) => {
-    setWorkspaceView('analysis');
+    setWorkspaceView('sources');
     setActiveSourceId(sourceId);
     setSelectedQuotationId(quotationId);
     setScrollTrigger((n) => n + 1);
@@ -309,10 +310,10 @@ export function ProjectWorkspace({
   return (
     <div className="h-screen flex flex-col bg-slate-50 dark:bg-slate-950 overflow-hidden">
       {/* Top Bar: Clean 3-zone header */}
-      <header className="h-14 bg-white dark:bg-slate-900 border-b border-slate-200 dark:border-slate-800 px-3 sm:px-5 flex items-center justify-between gap-4 shrink-0 z-20">
+      <header className="h-12 md:h-14 bg-white dark:bg-slate-900 border-b border-slate-200 dark:border-slate-800 px-2.5 sm:px-5 flex items-center justify-between gap-2 sm:gap-4 shrink-0 z-20">
         {/* Zone 1: Left Sidebar Toggle + Back + Project Breadcrumb */}
-        <div className="flex items-center gap-2 min-w-0">
-          {workspaceView === 'analysis' && (
+        <div className="flex items-center gap-1 sm:gap-2 min-w-0">
+          {workspaceView === 'sources' && (
             <button
               type="button"
               onClick={() => setLeftCollapsed((v) => !v)}
@@ -344,13 +345,15 @@ export function ProjectWorkspace({
           <button
             type="button"
             onClick={onBackToProjects}
-            className="inline-flex items-center gap-1.5 text-xs font-medium text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white px-2 py-1.5 rounded-md hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors whitespace-nowrap shrink-0"
+            aria-label="Volver a Proyectos"
+            title="Volver a Proyectos"
+            className="inline-flex items-center gap-1.5 text-xs font-medium text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white p-1.5 sm:px-2 sm:py-1.5 rounded-md hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors whitespace-nowrap shrink-0"
           >
-            <ArrowLeft className="w-3.5 h-3.5" />
-            Proyectos
+            <ArrowLeft className="w-4 h-4 sm:w-3.5 sm:h-3.5" />
+            <span className="hidden sm:inline">Proyectos</span>
           </button>
           <span
-            className="text-slate-300 dark:text-slate-700 shrink-0"
+            className="hidden sm:inline text-slate-300 dark:text-slate-700 shrink-0"
             aria-hidden="true"
           >
             /
@@ -367,6 +370,18 @@ export function ProjectWorkspace({
         <nav className="hidden md:flex items-center gap-5 text-xs font-medium">
           <button
             type="button"
+            onClick={() => setWorkspaceView('sources')}
+            className={`inline-flex items-center gap-1.5 py-4 border-b-2 transition-colors whitespace-nowrap shrink-0 ${
+              workspaceView === 'sources'
+                ? 'text-blue-600 dark:text-blue-400 border-blue-600 dark:border-blue-400'
+                : 'text-slate-500 dark:text-slate-400 border-transparent hover:text-slate-900 dark:hover:text-slate-200'
+            }`}
+          >
+            <FileText className="w-3.5 h-3.5" />
+            Fuentes
+          </button>
+          <button
+            type="button"
             onClick={() => setWorkspaceView('analysis')}
             className={`inline-flex items-center gap-1.5 py-4 border-b-2 transition-colors whitespace-nowrap shrink-0 ${
               workspaceView === 'analysis'
@@ -375,7 +390,12 @@ export function ProjectWorkspace({
             }`}
           >
             <Layers className="w-3.5 h-3.5" />
-            Análisis
+            <span>Análisis</span>
+            {(allQuotations?.length ?? 0) > 0 && (
+              <span className="text-[11px] text-slate-400 dark:text-slate-500 tabular-nums">
+                {allQuotations?.length}
+              </span>
+            )}
           </button>
           <button
             type="button"
@@ -414,13 +434,13 @@ export function ProjectWorkspace({
         </nav>
 
         {/* Zone 3: Quick Search + Overview + Theme Toggle + GitHub Sync + Right Sidebar Toggle */}
-        <div className="flex items-center gap-2 shrink-0">
+        <div className="flex items-center gap-1 sm:gap-2 shrink-0">
           <button
             type="button"
             onClick={() => setSearchModalOpen(true)}
             title="Buscar en el proyecto (Ctrl+K)"
             aria-label="Buscar en el proyecto"
-            className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-600 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-700 transition-colors whitespace-nowrap shrink-0"
+            className="inline-flex items-center gap-1.5 p-1.5 sm:px-2.5 sm:py-1.5 text-xs font-medium rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-600 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-700 transition-colors whitespace-nowrap shrink-0"
           >
             <Search className="w-3.5 h-3.5" />
             <span className="hidden xl:inline">Buscar</span>
@@ -467,7 +487,15 @@ export function ProjectWorkspace({
           <button
             type="button"
             onClick={() => setGithubModalOpen(true)}
-            className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-lg border transition-colors whitespace-nowrap shrink-0 ${
+            aria-label="Sincronizar GitHub"
+            title={
+              !isGitHubConfigured
+                ? 'Sincronizar GitHub'
+                : hasUnsyncedChanges
+                ? 'GitHub · Cambios pendientes'
+                : 'GitHub · Sincronizado'
+            }
+            className={`inline-flex items-center gap-1.5 p-1.5 sm:px-3 sm:py-1.5 text-xs font-medium rounded-lg border transition-colors whitespace-nowrap shrink-0 ${
               isGitHubConfigured && hasUnsyncedChanges
                 ? 'text-amber-900 dark:text-amber-200 bg-amber-50 dark:bg-amber-950/50 border-amber-200 dark:border-amber-800 hover:bg-amber-100/70 dark:hover:bg-amber-900/50'
                 : isGitHubConfigured
@@ -483,10 +511,9 @@ export function ProjectWorkspace({
                 ? 'GitHub · Cambios pendientes'
                 : 'GitHub · Sincronizado'}
             </span>
-            <span className="sm:hidden">GitHub</span>
           </button>
 
-          {workspaceView === 'analysis' && (
+          {workspaceView === 'sources' && (
             <button
               type="button"
               onClick={() => setRightCollapsed((v) => !v)}
@@ -518,89 +545,115 @@ export function ProjectWorkspace({
       </header>
 
       {/* Mobile Module & Pane Switcher */}
-      <div className="md:hidden bg-white dark:bg-slate-900 border-b border-slate-200 dark:border-slate-800 px-3 py-1.5 grid grid-cols-3 gap-1 shrink-0">
+      <div className="md:hidden bg-white dark:bg-slate-900 border-b border-slate-200 dark:border-slate-800 px-2 py-1 grid grid-cols-4 gap-1 shrink-0">
+        <button
+          type="button"
+          onClick={() => setWorkspaceView('sources')}
+          className={`inline-flex items-center justify-center gap-1 py-1 text-[11px] font-medium rounded-md whitespace-nowrap ${
+            workspaceView === 'sources'
+              ? 'bg-blue-600 text-white'
+              : 'text-slate-600 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800'
+          }`}
+        >
+          <FileText className="w-3 h-3 shrink-0" />
+          Fuentes
+        </button>
         <button
           type="button"
           onClick={() => setWorkspaceView('analysis')}
-          className={`inline-flex items-center justify-center gap-1.5 py-1.5 text-xs font-medium rounded-md ${
+          className={`inline-flex items-center justify-center gap-1 py-1 text-[11px] font-medium rounded-md whitespace-nowrap ${
             workspaceView === 'analysis'
               ? 'bg-blue-600 text-white'
               : 'text-slate-600 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800'
           }`}
         >
-          <Layers className="w-3.5 h-3.5" />
+          <Layers className="w-3 h-3 shrink-0" />
           Análisis
         </button>
         <button
           type="button"
           onClick={() => setWorkspaceView('concept-map')}
-          className={`inline-flex items-center justify-center gap-1.5 py-1.5 text-xs font-medium rounded-md ${
+          className={`inline-flex items-center justify-center gap-1 py-1 text-[11px] font-medium rounded-md whitespace-nowrap ${
             workspaceView === 'concept-map'
               ? 'bg-blue-600 text-white'
               : 'text-slate-600 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800'
           }`}
         >
-          <Network className="w-3.5 h-3.5" />
+          <Network className="w-3 h-3 shrink-0" />
           Mapa
         </button>
         <button
           type="button"
           onClick={() => setWorkspaceView('writer')}
-          className={`inline-flex items-center justify-center gap-1.5 py-1.5 text-xs font-medium rounded-md ${
+          className={`inline-flex items-center justify-center gap-1 py-1 text-[11px] font-medium rounded-md whitespace-nowrap ${
             workspaceView === 'writer'
               ? 'bg-blue-600 text-white'
               : 'text-slate-600 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800'
           }`}
         >
-          <FilePenLine className="w-3.5 h-3.5" />
+          <FilePenLine className="w-3 h-3 shrink-0" />
           Redactor
         </button>
       </div>
 
-      {/* Mobile Pane Switcher (<lg) inside Analysis view */}
-      {workspaceView === 'analysis' && (
-        <div className="lg:hidden bg-white dark:bg-slate-900 border-b border-slate-200 dark:border-slate-800 px-3 py-2 grid grid-cols-3 gap-1 shrink-0">
+      {/* Mobile Pane Switcher (<lg) inside Fuentes view */}
+      {workspaceView === 'sources' && (
+        <div className="lg:hidden bg-white dark:bg-slate-900 border-b border-slate-200 dark:border-slate-800 px-2 py-1 grid grid-cols-3 gap-1 shrink-0">
           <button
             type="button"
             onClick={() => setMobilePane('sources')}
-            className={`inline-flex items-center justify-center gap-1.5 py-1.5 text-xs font-medium rounded-md ${
+            className={`inline-flex items-center justify-center gap-1 py-1 text-[11px] font-medium rounded-md whitespace-nowrap ${
               mobilePane === 'sources'
                 ? 'bg-slate-900 dark:bg-slate-100 text-white dark:text-slate-900'
                 : 'text-slate-600 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800'
             }`}
           >
-            <FileText className="w-3.5 h-3.5" />
+            <FileText className="w-3 h-3 shrink-0" />
             Fuentes
           </button>
           <button
             type="button"
             onClick={() => setMobilePane('reader')}
-            className={`inline-flex items-center justify-center gap-1.5 py-1.5 text-xs font-medium rounded-md ${
+            className={`inline-flex items-center justify-center gap-1 py-1 text-[11px] font-medium rounded-md whitespace-nowrap ${
               mobilePane === 'reader'
                 ? 'bg-slate-900 dark:bg-slate-100 text-white dark:text-slate-900'
                 : 'text-slate-600 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800'
             }`}
           >
-            <Layers className="w-3.5 h-3.5" />
+            <Layers className="w-3 h-3 shrink-0" />
             Lector
           </button>
           <button
             type="button"
             onClick={() => setMobilePane('analysis')}
-            className={`inline-flex items-center justify-center gap-1.5 py-1.5 text-xs font-medium rounded-md ${
+            className={`inline-flex items-center justify-center gap-1 py-1 text-[11px] font-medium rounded-md whitespace-nowrap ${
               mobilePane === 'analysis'
                 ? 'bg-slate-900 dark:bg-slate-100 text-white dark:text-slate-900'
                 : 'text-slate-600 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800'
             }`}
           >
-            <Tag className="w-3.5 h-3.5" />
-            Códigos y Memos
+            <Tag className="w-3 h-3 shrink-0" />
+            <span className="sm:hidden">Códigos</span>
+            <span className="hidden sm:inline">Códigos y Memos</span>
           </button>
         </div>
       )}
 
       {/* Main Workspace Area */}
-      {workspaceView === 'concept-map' ? (
+      {workspaceView === 'analysis' ? (
+        <div className="flex-1 flex min-h-0 overflow-hidden">
+          <AnalysisView
+            projectName={project.name}
+            sources={sources ?? []}
+            codes={codes ?? []}
+            quotations={allQuotations ?? []}
+            quotationCodes={quotationCodes ?? []}
+            memos={memos ?? []}
+            onNavigateToQuotation={handleNavigateToQuotation}
+            onNavigateToSource={handleSelectSource}
+          />
+        </div>
+      ) : workspaceView === 'concept-map' ? (
         <div className="flex-1 flex min-h-0 overflow-hidden">
           <ConceptMapView
             projectId={projectId}
@@ -670,6 +723,8 @@ export function ProjectWorkspace({
                 source={activeSource}
                 quotations={docQuotations}
                 codes={codes ?? []}
+                quotationCodes={quotationCodes ?? []}
+                memos={memos ?? []}
                 selectedQuotationId={selectedQuotationId}
                 scrollTrigger={scrollTrigger}
                 onSelectQuotation={handleSelectQuotationFromReader}
@@ -763,13 +818,13 @@ export function ProjectWorkspace({
           handleNavigateToQuotation(sourceId, quotationId)
         }
         onJumpToCodes={() => {
-          setWorkspaceView('analysis');
+          setWorkspaceView('sources');
           setAnalysisTab('codes');
           setRightCollapsed(false);
           setMobilePane('analysis');
         }}
         onJumpToMemos={() => {
-          setWorkspaceView('analysis');
+          setWorkspaceView('sources');
           setAnalysisTab('memos');
           setRightCollapsed(false);
           setMobilePane('analysis');

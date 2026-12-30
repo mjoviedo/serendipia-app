@@ -954,7 +954,7 @@ export function downloadMarkdownAsPdf(
         const boxHeight = totalTextLines * lineHeight + gapCount * 5 + padY * 2;
 
         if (boxHeight <= maxY - marginTop) {
-          ensureSpace(boxHeight + 6);
+          ensureSpace(boxHeight + 12);
           doc.setFillColor(248, 250, 252);
           doc.setDrawColor(226, 232, 240);
           doc.setLineWidth(0.75);
@@ -969,7 +969,8 @@ export function downloadMarkdownAsPdf(
               qY += lineHeight;
             }
           });
-          y = y - 10 + boxHeight + 10;
+          // Next block starts at y - 10, so +22 leaves a crisp 12pt gap between quote boxes
+          y = y - 10 + boxHeight + 22;
         } else {
           // Very long blockquote: stream line by line safely across pages
           doc.setTextColor(51, 65, 85);
@@ -981,7 +982,7 @@ export function downloadMarkdownAsPdf(
               y += lineHeight;
             }
           });
-          y += 8;
+          y += 18;
         }
         break;
       }

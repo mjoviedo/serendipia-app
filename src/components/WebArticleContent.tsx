@@ -6,6 +6,10 @@ import {
   type TextLocation,
 } from '../types/qda';
 import type { DocumentLine } from '../utils/textOffsets';
+import {
+  sliceSegmentWithMatches,
+  type TextMatchRange,
+} from '../utils/documentSearch';
 
 interface InlineRange {
   kind: 'text' | 'bold' | 'italic' | 'code' | 'link';
@@ -97,13 +101,61 @@ function tokenizeInlineRanges(
   return ranges;
 }
 
+function renderMatchSlices(
+  content: string,
+  rangeStart: number,
+  rangeEnd: number,
+  searchMatches: TextMatchRange[],
+  activeMatchIndex: number,
+  insideMark: boolean
+): React.ReactNode[] {
+  const slices = sliceSegmentWithMatches(
+    content.slice(rangeStart, rangeEnd),
+    rangeStart,
+    searchMatches
+  );
+  return slices.map((sl) => {
+    if (sl.matchIndex === null) {
+      return (
+        <span
+          key={`${sl.start}-${sl.end}`}
+          data-seg-start={sl.start}
+          data-seg-end={sl.end}
+        >
+          {sl.text}
+        </span>
+      );
+    }
+    const isActiveMatch = sl.matchIndex === activeMatchIndex;
+    return (
+      <span
+        key={`${sl.start}-${sl.end}`}
+        data-seg-start={sl.start}
+        data-seg-end={sl.end}
+        data-search-match-index={sl.matchIndex}
+        className={`rounded-[2px] text-slate-950 transition-colors ${
+          isActiveMatch
+            ? 'bg-orange-400/95 ring-1 ring-orange-600'
+            : insideMark
+              ? 'bg-yellow-300/90 ring-1 ring-yellow-500/70'
+              : 'bg-yellow-200/85 dark:bg-yellow-300/80'
+        }`}
+      >
+        {sl.text}
+      </span>
+    );
+  });
+}
+
 function renderSlicedOffsets(
   content: string,
   rangeStart: number,
   rangeEnd: number,
   textQuotations: Array<Quotation & { location: TextLocation }>,
   selectedQuotationId: string | null,
-  onSelectQuotation: (id: string) => void
+  onSelectQuotation: (id: string) => void,
+  searchMatches: TextMatchRange[],
+  activeMatchIndex: number
 ): React.ReactNode[] {
   if (rangeEnd <= rangeStart) return [];
 
@@ -112,15 +164,14 @@ function renderSlicedOffsets(
   );
 
   if (intersecting.length === 0) {
-    return [
-      <span
-        key={`${rangeStart}-${rangeEnd}`}
-        data-seg-start={rangeStart}
-        data-seg-end={rangeEnd}
-      >
-        {content.slice(rangeStart, rangeEnd)}
-      </span>,
-    ];
+    return renderMatchSlices(
+      content,
+      rangeStart,
+      rangeEnd,
+      searchMatches,
+      activeMatchIndex,
+      false
+    );
   }
 
   const boundaries = new Set<number>([rangeStart, rangeEnd]);
@@ -141,9 +192,14 @@ function renderSlicedOffsets(
 
     if (covering.length === 0) {
       nodes.push(
-        <span key={`${s}-${e}`} data-seg-start={s} data-seg-end={e}>
-          {content.slice(s, e)}
-        </span>
+        ...renderMatchSlices(
+          content,
+          s,
+          e,
+          searchMatches,
+          activeMatchIndex,
+          false
+        )
       );
       continue;
     }
@@ -180,7 +236,14 @@ function renderSlicedOffsets(
             : undefined
         }
       >
-        {content.slice(s, e)}
+        {renderMatchSlices(
+          content,
+          s,
+          e,
+          searchMatches,
+          activeMatchIndex,
+          true
+        )}
       </mark>
     );
   }
@@ -216,6 +279,8 @@ interface WebArticleContentProps {
   documentLines: DocumentLine[];
   quotations: Quotation[];
   selectedQuotationId: string | null;
+  searchMatches?: TextMatchRange[];
+  activeMatchIndex?: number;
   fontMode: 'sans' | 'serif';
   fontSize: number;
   readerTextRef: React.RefObject<HTMLDivElement | null>;
@@ -228,6 +293,8 @@ export function WebArticleContent({
   documentLines,
   quotations,
   selectedQuotationId,
+  searchMatches = [],
+  activeMatchIndex = 0,
   fontMode,
   fontSize,
   readerTextRef,
@@ -249,7 +316,9 @@ export function WebArticleContent({
         tok.end,
         textQuotations,
         selectedQuotationId,
-        onSelectQuotation
+        onSelectQuotation,
+        searchMatches,
+        activeMatchIndex
       );
       if (tok.kind === 'bold') {
         return (
@@ -333,7 +402,9 @@ export function WebArticleContent({
                 cl.lineEnd,
                 textQuotations,
                 selectedQuotationId,
-                onSelectQuotation
+                onSelectQuotation,
+                searchMatches,
+                activeMatchIndex
               )}
               {cl.lineEnd === cl.lineStart ? '\n' : null}
             </div>

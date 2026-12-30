@@ -10,6 +10,7 @@ import {
   Minus,
   Pencil,
   Plus,
+  Search,
   Type,
   X,
 } from 'lucide-react';
@@ -37,6 +38,11 @@ import {
   type SelectionAnchorRect,
   type ToolbarMemoDraft,
 } from './HighlightToolbar';
+import { DocumentSearchBar } from './DocumentSearchBar';
+import {
+  findDocumentMatches,
+  sliceSegmentWithMatches,
+} from '../utils/documentSearch';
 import { useToast } from './ToastProvider';
 import { WebArticleContent } from './WebArticleContent';
 
@@ -84,11 +90,20 @@ export function DocumentViewer({
   const [isEditingText, setIsEditingText] = useState(false);
   const [editDraft, setEditDraft] = useState('');
 
-  // Clear pending selection when switching documents
+  // In-document search state
+  const [isSearchOpen, setIsSearchOpen] = useState(false);
+  const [searchQuery, setSearchQuery] = useState('');
+  const [searchCaseSensitive, setSearchCaseSensitive] = useState(false);
+  const [activeMatchIndex, setActiveMatchIndex] = useState(0);
+  const [searchFocusTrigger, setSearchFocusTrigger] = useState(0);
+
+  // Clear pending selection and reset search state when switching documents
   useEffect(() => {
     setPendingSelection(null);
     setIsEditingText(false);
     setCoverImgError(false);
+    setSearchQuery('');
+    setActiveMatchIndex(0);
   }, [source?.id]);
 
   // Scroll to selected quotation when triggered from right panel
@@ -132,6 +147,99 @@ export function DocumentViewer({
     if (!source) return [];
     return buildDocumentLines(source.content, quotations);
   }, [source, quotations]);
+
+  const searchMatches = useMemo(() => {
+    if (!source || !isSearchOpen || isEditingText || !searchQuery) return [];
+    return findDocumentMatches(source.content, searchQuery, {
+      caseSensitive: searchCaseSensitive,
+    });
+  }, [source, isSearchOpen, isEditingText, searchQuery, searchCaseSensitive]);
+
+  const clampedMatchIndex =
+    searchMatches.length === 0
+      ? 0
+      : Math.min(activeMatchIndex, searchMatches.length - 1);
+
+  // Keep activeMatchIndex valid whenever the query or matches change
+  useEffect(() => {
+    setActiveMatchIndex(0);
+  }, [searchQuery, searchCaseSensitive, source?.id]);
+
+  // Open search bar with Ctrl+F / Cmd+F
+  useEffect(() => {
+    if (!source || isEditingText) return;
+    const handleFindShortcut = (e: KeyboardEvent) => {
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'f') {
+        e.preventDefault();
+        const sel = window.getSelection();
+        const selected = sel && !sel.isCollapsed ? sel.toString().trim() : '';
+        if (selected && selected.length <= 120 && !selected.includes('\n')) {
+          setSearchQuery(selected);
+        }
+        setIsSearchOpen(true);
+        setSearchFocusTrigger((n) => n + 1);
+      }
+    };
+    window.addEventListener('keydown', handleFindShortcut);
+    return () => window.removeEventListener('keydown', handleFindShortcut);
+  }, [source, isEditingText]);
+
+  // Scroll smoothly to active search match
+  useEffect(() => {
+    if (
+      !isSearchOpen ||
+      isEditingText ||
+      searchMatches.length === 0 ||
+      !readerTextRef.current
+    ) {
+      return;
+    }
+    const target = readerTextRef.current.querySelector(
+      `[data-search-match-index="${clampedMatchIndex}"]`
+    );
+    if (target) {
+      target.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    }
+  }, [
+    clampedMatchIndex,
+    searchMatches.length,
+    isSearchOpen,
+    isEditingText,
+    webViewMode,
+    source?.id,
+  ]);
+
+  const handleOpenSearch = () => {
+    if (isSearchOpen) {
+      setSearchFocusTrigger((n) => n + 1);
+      return;
+    }
+    const sel = window.getSelection();
+    const selected = sel && !sel.isCollapsed ? sel.toString().trim() : '';
+    if (selected && selected.length <= 120 && !selected.includes('\n')) {
+      setSearchQuery(selected);
+    }
+    setIsSearchOpen(true);
+    setSearchFocusTrigger((n) => n + 1);
+  };
+
+  const handleCloseSearch = () => {
+    setIsSearchOpen(false);
+    setSearchQuery('');
+    setActiveMatchIndex(0);
+  };
+
+  const handlePrevMatch = () => {
+    if (searchMatches.length === 0) return;
+    setActiveMatchIndex(
+      (prev) => (prev - 1 + searchMatches.length) % searchMatches.length
+    );
+  };
+
+  const handleNextMatch = () => {
+    if (searchMatches.length === 0) return;
+    setActiveMatchIndex((prev) => (prev + 1) % searchMatches.length);
+  };
 
   const handleMouseUp = () => {
     if (!source || isEditingText) return;
@@ -251,6 +359,7 @@ export function DocumentViewer({
     if (!source) return;
     setEditDraft(source.content);
     setPendingSelection(null);
+    setIsSearchOpen(false);
     setIsEditingText(true);
   };
 
@@ -376,6 +485,24 @@ export function DocumentViewer({
               </a>
             )}
 
+          {/* In-document search toggle */}
+          {!isEditingText && (
+            <button
+              type="button"
+              onClick={handleOpenSearch}
+              title="Buscar en el documento (Ctrl+F)"
+              aria-label="Buscar en el documento"
+              className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap ${
+                isSearchOpen
+                  ? 'bg-blue-50 dark:bg-blue-950/60 text-blue-700 dark:text-blue-300'
+                  : 'text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white hover:bg-slate-100 dark:hover:bg-slate-800'
+              }`}
+            >
+              <Search className="w-3.5 h-3.5" />
+              <span className="hidden md:inline">Buscar</span>
+            </button>
+          )}
+
           {/* Font family toggle */}
           <button
             type="button"
@@ -443,6 +570,22 @@ export function DocumentViewer({
           )}
         </div>
       </div>
+
+      {/* Docked In-Document Search Bar */}
+      {isSearchOpen && !isEditingText && (
+        <DocumentSearchBar
+          query={searchQuery}
+          onQueryChange={setSearchQuery}
+          totalMatches={searchMatches.length}
+          activeMatchIndex={clampedMatchIndex}
+          onPrev={handlePrevMatch}
+          onNext={handleNextMatch}
+          caseSensitive={searchCaseSensitive}
+          onToggleCaseSensitive={() => setSearchCaseSensitive((v) => !v)}
+          onClose={handleCloseSearch}
+          focusTrigger={searchFocusTrigger}
+        />
+      )}
 
       {/* Subtle hint bar */}
       {!isEditingText && (
@@ -626,6 +769,8 @@ export function DocumentViewer({
                   documentLines={documentLines}
                   quotations={quotations}
                   selectedQuotationId={selectedQuotationId}
+                  searchMatches={searchMatches}
+                  activeMatchIndex={clampedMatchIndex}
                   fontMode={fontMode}
                   fontSize={fontSize}
                   readerTextRef={readerTextRef}
@@ -669,15 +814,51 @@ export function DocumentViewer({
                     className={`mb-1.5 whitespace-pre-wrap ${lineClass}`}
                   >
                     {line.segments.map((seg) => {
+                      const renderSegSlices = (insideMark: boolean) => {
+                        const slices = sliceSegmentWithMatches(
+                          seg.text,
+                          seg.start,
+                          searchMatches
+                        );
+                        return slices.map((sl) => {
+                          if (sl.matchIndex === null) {
+                            return (
+                              <span
+                                key={`${sl.start}-${sl.end}`}
+                                data-seg-start={sl.start}
+                                data-seg-end={sl.end}
+                              >
+                                {sl.text}
+                              </span>
+                            );
+                          }
+                          const isActiveMatch =
+                            sl.matchIndex === clampedMatchIndex;
+                          return (
+                            <span
+                              key={`${sl.start}-${sl.end}`}
+                              data-seg-start={sl.start}
+                              data-seg-end={sl.end}
+                              data-search-match-index={sl.matchIndex}
+                              className={`rounded-[2px] text-slate-950 transition-colors ${
+                                isActiveMatch
+                                  ? 'bg-orange-400/95 ring-1 ring-orange-600'
+                                  : insideMark
+                                    ? 'bg-yellow-300/90 ring-1 ring-yellow-500/70'
+                                    : 'bg-yellow-200/85 dark:bg-yellow-300/80'
+                              }`}
+                            >
+                              {sl.text}
+                            </span>
+                          );
+                        });
+                      };
+
                       if (seg.quotations.length === 0) {
                         return (
-                          <span
-                            key={`${seg.start}-${seg.end}`}
-                            data-seg-start={seg.start}
-                            data-seg-end={seg.end}
-                          >
-                            {seg.text}
-                          </span>
+                          <React.Fragment key={`${seg.start}-${seg.end}`}>
+                            {renderSegSlices(false)}
+                          </React.Fragment>
                         );
                       }
 
@@ -724,7 +905,7 @@ export function DocumentViewer({
                               : undefined
                           }
                         >
-                          {seg.text}
+                          {renderSegSlices(true)}
                         </mark>
                       );
                     })}

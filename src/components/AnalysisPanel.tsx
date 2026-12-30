@@ -160,6 +160,8 @@ export function AnalysisPanel({
   const [newCodeDesc, setNewCodeDesc] = useState('');
   const [newCodeParentId, setNewCodeParentId] = useState<string>('');
   const [showCreateForm, setShowCreateForm] = useState(false);
+  const [newCodeFocusTrigger, setNewCodeFocusTrigger] = useState(0);
+  const newCodeNameInputRef = useRef<HTMLInputElement>(null);
   const [editingCode, setEditingCode] = useState<Code | null>(null);
   const [editCodeName, setEditCodeName] = useState('');
   const [editCodeColor, setEditCodeColor] = useState('');
@@ -185,6 +187,8 @@ export function AnalysisPanel({
 
   // Quotation inline memo state
   const [quoteMemoDraft, setQuoteMemoDraft] = useState('');
+  const [memoSavedHint, setMemoSavedHint] = useState(false);
+  const memoSavedTimerRef = useRef<number | null>(null);
 
   // General Memos tab state
   const memoFormRef = React.useRef<HTMLFormElement>(null);
@@ -239,20 +243,38 @@ export function AnalysisPanel({
     [docQuotations, selectedQuotationId]
   );
 
-  // Sync quotation inline memo when selected quotation changes
-  const selectedQuotationMemo = useMemo(() => {
-    if (!selectedQuotation) return null;
-    return (
-      memos.find(
-        (m) =>
-          m.targetType === 'quotation' && m.targetId === selectedQuotation.id
-      ) ?? null
-    );
-  }, [memos, selectedQuotation]);
+  // Clear draft and saved hint when switching the selected quotation
+  useEffect(() => {
+    setQuoteMemoDraft('');
+    setMemoSavedHint(false);
+    if (memoSavedTimerRef.current !== null) {
+      window.clearTimeout(memoSavedTimerRef.current);
+      memoSavedTimerRef.current = null;
+    }
+  }, [selectedQuotation?.id]);
 
   useEffect(() => {
-    setQuoteMemoDraft(selectedQuotationMemo?.content ?? '');
-  }, [selectedQuotation?.id, selectedQuotationMemo?.content]);
+    return () => {
+      if (memoSavedTimerRef.current !== null) {
+        window.clearTimeout(memoSavedTimerRef.current);
+      }
+    };
+  }, []);
+
+  // Focus the new code name input whenever the create form is opened explicitly
+  useEffect(() => {
+    if (newCodeFocusTrigger === 0 || activeTab !== 'codes' || !showCreateForm) {
+      return;
+    }
+    const rafId = window.requestAnimationFrame(() => {
+      const input = newCodeNameInputRef.current;
+      if (input) {
+        input.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+        input.focus();
+      }
+    });
+    return () => window.cancelAnimationFrame(rafId);
+  }, [newCodeFocusTrigger, activeTab, showCreateForm]);
 
   // Default memo target to 'project' if no activeSource, and fall back from 'source' filters
   useEffect(() => {
@@ -653,21 +675,24 @@ export function AnalysisPanel({
 
   const handleSaveQuotationMemo = async () => {
     if (!selectedQuotation) return;
+    const trimmed = quoteMemoDraft.trim();
+    if (!trimmed) return;
     try {
-      if (!quoteMemoDraft.trim() && selectedQuotationMemo) {
-        await deleteMemo(selectedQuotationMemo.id);
-        showToast('Memo de la cita eliminado', { variant: 'info' });
-        return;
-      }
-      if (!quoteMemoDraft.trim()) return;
       await createOrUpdateMemo({
-        id: selectedQuotationMemo?.id,
         projectId,
         targetType: 'quotation',
         targetId: selectedQuotation.id,
-        content: quoteMemoDraft,
+        content: trimmed,
       });
-      showToast('Memo de la cita guardado', { variant: 'success' });
+      setQuoteMemoDraft('');
+      setMemoSavedHint(true);
+      if (memoSavedTimerRef.current !== null) {
+        window.clearTimeout(memoSavedTimerRef.current);
+      }
+      memoSavedTimerRef.current = window.setTimeout(() => {
+        setMemoSavedHint(false);
+        memoSavedTimerRef.current = null;
+      }, 2600);
     } catch {
       showToast('No se pudo guardar el memo de la cita', { variant: 'error' });
     }
@@ -829,10 +854,12 @@ export function AnalysisPanel({
                 onClick={() => {
                   onChangeTab('codes');
                   setShowCreateForm(true);
+                  setNewCodeFocusTrigger((n) => n + 1);
                 }}
-                className="text-[11px] font-medium text-blue-600 dark:text-blue-400 hover:underline"
+                className="inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-medium text-white bg-blue-600 hover:bg-blue-700 rounded-md shadow-xs transition-colors shrink-0"
               >
-                + Nuevo código
+                <Plus className="w-3 h-3" />
+                Nuevo código
               </button>
             </div>
 
@@ -880,18 +907,33 @@ export function AnalysisPanel({
 
           {/* Inline Quotation Memo */}
           <div>
-            <label
-              htmlFor="quote-inline-memo"
-              className="block text-[11px] font-medium text-slate-500 dark:text-slate-400 mb-1"
-            >
-              Nota / Memo de la cita
-            </label>
+            <div className="flex items-center justify-between gap-2 mb-1">
+              <label
+                htmlFor="quote-inline-memo"
+                className="text-[11px] font-medium text-slate-500 dark:text-slate-400"
+              >
+                Nota / Memo de la cita
+              </label>
+              {memoSavedHint && (
+                <span
+                  role="status"
+                  aria-live="polite"
+                  className="inline-flex items-center gap-1 text-[11px] font-medium text-emerald-600 dark:text-emerald-400"
+                >
+                  <Check className="w-3 h-3" />
+                  Guardado
+                </span>
+              )}
+            </div>
             <div className="flex gap-1.5">
               <input
                 id="quote-inline-memo"
                 type="text"
                 value={quoteMemoDraft}
-                onChange={(e) => setQuoteMemoDraft(e.target.value)}
+                onChange={(e) => {
+                  setQuoteMemoDraft(e.target.value);
+                  if (memoSavedHint) setMemoSavedHint(false);
+                }}
                 onKeyDown={(e) => {
                   if (e.key === 'Enter') {
                     e.preventDefault();
@@ -903,8 +945,9 @@ export function AnalysisPanel({
               />
               <button
                 type="button"
+                disabled={!quoteMemoDraft.trim()}
                 onClick={handleSaveQuotationMemo}
-                className="px-2.5 py-1.5 text-xs font-medium text-white bg-blue-600 hover:bg-blue-700 rounded-md shrink-0"
+                className="px-2.5 py-1.5 text-xs font-medium text-white bg-blue-600 hover:bg-blue-700 disabled:opacity-45 disabled:pointer-events-none rounded-md shrink-0 transition-opacity"
               >
                 Guardar
               </button>
@@ -1001,6 +1044,7 @@ export function AnalysisPanel({
                       setNewCodeParentId('');
                     } else {
                       setShowCreateForm(true);
+                      setNewCodeFocusTrigger((n) => n + 1);
                     }
                   }}
                   title="Crear código con detalles"
@@ -1037,11 +1081,22 @@ export function AnalysisPanel({
                     )}
                   </div>
 
-                  {!codeSearch.trim() && (
+                  {showCreateForm && (
                     <input
+                      ref={newCodeNameInputRef}
                       type="text"
                       value={codeSearch}
                       onChange={(e) => setCodeSearch(e.target.value)}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter' && codeSearch.trim()) {
+                          e.preventDefault();
+                          handleQuickCreateCode();
+                        } else if (e.key === 'Escape') {
+                          e.preventDefault();
+                          setShowCreateForm(false);
+                          setNewCodeParentId('');
+                        }
+                      }}
                       placeholder="Nombre del código..."
                       className="w-full min-w-0 px-2.5 py-1.5 text-xs bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-md text-slate-900 dark:text-slate-100 placeholder:text-slate-400 dark:placeholder:text-slate-500 focus:outline-none focus:ring-2 focus:ring-blue-600/20 focus:border-blue-600"
                     />
@@ -1405,6 +1460,7 @@ export function AnalysisPanel({
                               setNewCodeParentId(code.id);
                               setNewCodeColor(code.color);
                               setShowCreateForm(true);
+                              setNewCodeFocusTrigger((n) => n + 1);
                             }}
                             title={
                               canAddChild

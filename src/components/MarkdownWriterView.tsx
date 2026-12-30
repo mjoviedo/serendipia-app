@@ -16,6 +16,7 @@ import {
   FileDown,
   FilePlus2,
   FileText,
+  FileType,
   Folder,
   FolderInput,
   FolderOpen,
@@ -103,14 +104,19 @@ import {
   generateProjectReportTemplate,
   parseMarkdownBlocks,
   slugifyFilename,
-  tokenizeInlineMarkdown,
-  type InlineToken,
   type MarkdownBlock,
-  type MarkdownListBlock,
   type ResolvedReportImage,
 } from '../utils/markdownReport';
+import {
+  downloadMarkdownAsDoc,
+  downloadMarkdownAsOdt,
+} from '../utils/documentExport';
 import { inferImageMimeType, isImageFileName } from '../utils/mediaUtils';
 import { ConfirmDialog } from './ConfirmDialog';
+import {
+  RichMarkdownPreviewEditor,
+  type RichMarkdownPreviewEditorHandle,
+} from './RichMarkdownPreviewEditor';
 import { useToast } from './ToastProvider';
 
 type ViewMode = 'edit' | 'split' | 'preview';
@@ -143,225 +149,6 @@ interface MarkdownWriterViewProps {
   onNavigateToSource: (sourceId: string) => void;
 }
 
-function renderInlineTokens(tokens: InlineToken[]): React.ReactNode {
-  return tokens.map((tok, idx) => {
-    switch (tok.type) {
-      case 'bold':
-        return (
-          <strong key={idx} className="font-semibold text-slate-900 dark:text-slate-100">
-            {tok.value}
-          </strong>
-        );
-      case 'italic':
-        return (
-          <em key={idx} className="italic">
-            {tok.value}
-          </em>
-        );
-      case 'code':
-        return (
-          <code
-            key={idx}
-            className="font-mono text-[0.86em] px-1.5 py-0.5 rounded bg-slate-100 dark:bg-slate-800 text-slate-800 dark:text-slate-200 border border-slate-200/80 dark:border-slate-700"
-          >
-            {tok.value}
-          </code>
-        );
-      case 'strike':
-        return (
-          <del key={idx} className="line-through text-slate-400 dark:text-slate-500">
-            {tok.value}
-          </del>
-        );
-      case 'link':
-        return (
-          <a
-            key={idx}
-            href={tok.href}
-            target="_blank"
-            rel="noopener noreferrer"
-            className="text-blue-600 dark:text-blue-400 underline underline-offset-2 hover:text-blue-700 dark:hover:text-blue-300"
-          >
-            {tok.label}
-          </a>
-        );
-      default:
-        return <React.Fragment key={idx}>{tok.value}</React.Fragment>;
-    }
-  });
-}
-
-function MarkdownListPreview({
-  block,
-  depth = 0,
-}: {
-  block: MarkdownListBlock;
-  depth?: number;
-}) {
-  const listStyleClass =
-    block.type === 'ul'
-      ? depth === 0
-        ? 'list-disc'
-        : depth === 1
-        ? 'list-[circle]'
-        : 'list-[square]'
-      : depth === 0
-      ? 'list-decimal'
-      : depth === 1
-      ? 'list-[lower-alpha]'
-      : 'list-[lower-roman]';
-  const spacingClass =
-    depth === 0 ? 'my-3 space-y-1.5' : 'mt-1.5 mb-1 space-y-1';
-  const TagName = block.type === 'ul' ? 'ul' : 'ol';
-
-  return (
-    <TagName
-      className={`pl-5 ${listStyleClass} ${spacingClass} font-serif text-[15px] leading-relaxed text-slate-800 dark:text-slate-200`}
-    >
-      {block.items.map((item, i) => (
-        <li key={i}>
-          {renderInlineTokens(tokenizeInlineMarkdown(item.text))}
-          {item.children?.map((child, cIdx) => (
-            <MarkdownListPreview key={cIdx} block={child} depth={depth + 1} />
-          ))}
-        </li>
-      ))}
-    </TagName>
-  );
-}
-
-function MarkdownPreviewBlock({
-  block,
-  imageUrlBySourceId,
-}: {
-  block: MarkdownBlock;
-  imageUrlBySourceId: Record<string, string>;
-}) {
-  switch (block.type) {
-    case 'heading': {
-      const sizeClass =
-        block.level === 1
-          ? 'text-2xl font-bold tracking-tight mt-2 mb-4 pb-2 border-b border-slate-200 dark:border-slate-800'
-          : block.level === 2
-          ? 'text-xl font-semibold tracking-tight mt-7 mb-3 pb-1.5 border-b border-slate-100 dark:border-slate-800/80'
-          : block.level === 3
-          ? 'text-base font-semibold mt-5 mb-2'
-          : 'text-sm font-semibold uppercase tracking-wide text-slate-600 dark:text-slate-300 mt-4 mb-2';
-      const TagName = `h${block.level}` as 'h1' | 'h2' | 'h3' | 'h4';
-      return (
-        <TagName
-          id={`preview-${block.id}`}
-          className={`font-sans text-slate-900 dark:text-slate-100 scroll-mt-4 ${sizeClass}`}
-        >
-          {renderInlineTokens(tokenizeInlineMarkdown(block.text))}
-        </TagName>
-      );
-    }
-    case 'paragraph':
-      return (
-        <p className="font-serif text-[15.5px] leading-[1.8] text-slate-800 dark:text-slate-200 mb-4">
-          {renderInlineTokens(tokenizeInlineMarkdown(block.text))}
-        </p>
-      );
-    case 'blockquote':
-      return (
-        <blockquote className="my-4 px-4 py-3 rounded-lg bg-slate-50 dark:bg-slate-900/70 border border-slate-200 dark:border-slate-800 font-serif text-[15px] leading-relaxed text-slate-700 dark:text-slate-300">
-          {block.lines.map((line, i) =>
-            line.trim() ? (
-              <p key={i} className={i > 0 ? 'mt-2' : ''}>
-                {renderInlineTokens(tokenizeInlineMarkdown(line))}
-              </p>
-            ) : null
-          )}
-        </blockquote>
-      );
-    case 'ul':
-    case 'ol':
-      return <MarkdownListPreview block={block} />;
-    case 'code':
-      return (
-        <pre className="my-4 p-3.5 rounded-lg bg-slate-900 dark:bg-slate-950 border border-slate-800 text-slate-100 font-mono text-xs overflow-x-auto leading-relaxed">
-          <code>{block.code}</code>
-        </pre>
-      );
-    case 'hr':
-      return <hr className="my-6 border-slate-200 dark:border-slate-800" />;
-    case 'image': {
-      const resolvedSrc = block.src.startsWith('serendipia-img://')
-        ? imageUrlBySourceId[block.src.slice('serendipia-img://'.length).trim()] || ''
-        : block.src;
-      const captionText = block.caption || block.alt;
-
-      if (!resolvedSrc) {
-        return (
-          <figure className="my-5 rounded-xl border border-dashed border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-900/60 px-4 py-6 text-center">
-            <ImageIcon className="w-6 h-6 text-slate-400 dark:text-slate-500 mx-auto mb-1.5" />
-            <p className="text-xs font-medium text-slate-600 dark:text-slate-300">
-              Imagen no disponible en este dispositivo
-            </p>
-            {captionText && (
-              <p className="text-[11px] text-slate-400 dark:text-slate-500 mt-0.5">
-                {captionText}
-              </p>
-            )}
-          </figure>
-        );
-      }
-
-      return (
-        <figure className="my-5 flex flex-col items-center">
-          <img
-            src={resolvedSrc}
-            alt={block.alt || 'Imagen del informe'}
-            referrerPolicy="no-referrer"
-            className="max-w-full max-h-[480px] object-contain rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-900 shadow-2xs"
-          />
-          {captionText && (
-            <figcaption className="mt-2 text-xs text-slate-500 dark:text-slate-400 text-center max-w-prose">
-              {captionText}
-            </figcaption>
-          )}
-        </figure>
-      );
-    }
-    case 'table':
-      return (
-        <div className="my-5 overflow-x-auto rounded-lg border border-slate-200 dark:border-slate-800">
-          <table className="w-full text-left border-collapse text-xs font-sans">
-            <thead>
-              <tr className="bg-slate-50 dark:bg-slate-900 border-b border-slate-200 dark:border-slate-800">
-                {block.headers.map((h, i) => (
-                  <th
-                    key={i}
-                    className="px-3 py-2 font-semibold text-slate-700 dark:text-slate-200"
-                  >
-                    {renderInlineTokens(tokenizeInlineMarkdown(h))}
-                  </th>
-                ))}
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-slate-100 dark:divide-slate-800/80">
-              {block.rows.map((row, rIdx) => (
-                <tr
-                  key={rIdx}
-                  className="bg-white dark:bg-slate-950 hover:bg-slate-50/70 dark:hover:bg-slate-900/50"
-                >
-                  {block.headers.map((_, cIdx) => (
-                    <td
-                      key={cIdx}
-                      className="px-3 py-2 text-slate-700 dark:text-slate-300 align-top"
-                    >
-                      {renderInlineTokens(tokenizeInlineMarkdown(row[cIdx] ?? ''))}
-                    </td>
-                  ))}
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
-      );
-  }
-}
 
 async function blobOrUrlToReportImage(
   input: Blob | string
@@ -454,7 +241,7 @@ export function MarkdownWriterView({
   const [contentValue, setContentValue] = useState('');
   const [saveState, setSaveState] = useState<'saved' | 'saving'>('saved');
 
-  const [viewMode, setViewMode] = useState<ViewMode>('split');
+  const [viewMode, setViewMode] = useState<ViewMode>('preview');
   const [evidenceTab, setEvidenceTab] = useState<EvidenceTab>('quotations');
   const [mobileTab, setMobileTab] = useState<MobileWriterTab>('editor');
   const [leftOpen, setLeftOpen] = useState(true);
@@ -513,6 +300,7 @@ export function MarkdownWriterView({
   const exportMenuRef = useRef<HTMLDivElement | null>(null);
   const itemMenuRef = useRef<HTMLDivElement | null>(null);
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
+  const richEditorRef = useRef<RichMarkdownPreviewEditorHandle | null>(null);
   const lastSelectionRef = useRef<{ start: number; end: number }>({
     start: 0,
     end: 0,
@@ -1189,10 +977,26 @@ export function MarkdownWriterView({
         setTitleValue(created.title);
       }
 
-      if (viewMode === 'preview') {
-        setViewMode('split');
-      }
       setMobileTab('editor');
+
+      if (viewMode === 'preview') {
+        if (richEditorRef.current) {
+          richEditorRef.current.insertMarkdownSnippet(snippet);
+          return;
+        }
+        // Draft was just created and RichMarkdownPreviewEditor is mounting
+        const createdId = targetDraftId;
+        const createdTitle = baseTitle;
+        const nextContent = baseContent
+          ? `${baseContent.trimEnd()}\n\n${snippet}`
+          : snippet;
+        setContentValue(nextContent);
+        scheduleSave(createdId, createdTitle, nextContent);
+        window.requestAnimationFrame(() => {
+          richEditorRef.current?.focus();
+        });
+        return;
+      }
 
       const el = textareaRef.current;
       const start = el ? el.selectionStart : lastSelectionRef.current.start;
@@ -1571,6 +1375,123 @@ export function MarkdownWriterView({
     showToast(`Descargado ${filename}`, { variant: 'success' });
   };
 
+  const handleToolbarHeading = useCallback(
+    (level: 1 | 2 | 3 | 4, defaultText: string) => {
+      if (!activeDraftId) return;
+      if (viewMode === 'preview') {
+        richEditorRef.current?.applyHeading(level);
+        return;
+      }
+      prefixCurrentLines(`${'#'.repeat(level)} `, defaultText);
+    },
+    [activeDraftId, viewMode, prefixCurrentLines]
+  );
+
+  const handleToolbarInline = useCallback(
+    (format: 'bold' | 'italic', token: string, placeholder: string) => {
+      if (!activeDraftId) return;
+      if (viewMode === 'preview') {
+        richEditorRef.current?.applyInlineFormat(format);
+        return;
+      }
+      wrapSelection(token, token, placeholder);
+    },
+    [activeDraftId, viewMode, wrapSelection]
+  );
+
+  const handleToolbarBlockquote = useCallback(() => {
+    if (!activeDraftId) return;
+    if (viewMode === 'preview') {
+      richEditorRef.current?.toggleBlockquote();
+      return;
+    }
+    prefixCurrentLines('> ', 'Cita textual');
+  }, [activeDraftId, viewMode, prefixCurrentLines]);
+
+  const handleToolbarList = useCallback(
+    (type: 'ul' | 'ol') => {
+      if (!activeDraftId) return;
+      if (viewMode === 'preview') {
+        richEditorRef.current?.toggleList(type);
+        return;
+      }
+      prefixCurrentLines(
+        type === 'ul' ? '- ' : '1. ',
+        type === 'ul' ? 'Elemento de lista' : 'Primer punto'
+      );
+    },
+    [activeDraftId, viewMode, prefixCurrentLines]
+  );
+
+  const handleToolbarIndent = useCallback(
+    (direction: 'indent' | 'outdent') => {
+      if (!activeDraftId) return;
+      if (viewMode === 'preview') {
+        richEditorRef.current?.adjustIndent(direction);
+        return;
+      }
+      adjustLinesIndent(direction);
+    },
+    [activeDraftId, viewMode, adjustLinesIndent]
+  );
+
+  const handleToolbarHr = useCallback(() => {
+    if (!activeDraftId) return;
+    if (viewMode === 'preview') {
+      richEditorRef.current?.insertHorizontalRule();
+      return;
+    }
+    void insertSnippetAtCursor('---');
+  }, [activeDraftId, viewMode, insertSnippetAtCursor]);
+
+  const handleExportDoc = async () => {
+    setExportMenuOpen(false);
+    await flushPendingSave();
+    const title = titleValue || 'Informe';
+    const filename = `${slugifyFilename(title)}.doc`;
+    try {
+      const resolvedImages = await resolveReportImagesForExport(contentValue);
+      const res = await downloadMarkdownAsDoc(
+        title,
+        projectName,
+        contentValue,
+        filename,
+        resolvedImages
+      );
+      if (!res.canceled) {
+        showToast(`Descargado ${filename}`, { variant: 'success' });
+      }
+    } catch {
+      showToast('No se pudo generar el documento Word (.doc)', {
+        variant: 'error',
+      });
+    }
+  };
+
+  const handleExportOdt = async () => {
+    setExportMenuOpen(false);
+    await flushPendingSave();
+    const title = titleValue || 'Informe';
+    const filename = `${slugifyFilename(title)}.odt`;
+    try {
+      const resolvedImages = await resolveReportImagesForExport(contentValue);
+      const res = await downloadMarkdownAsOdt(
+        title,
+        projectName,
+        contentValue,
+        filename,
+        resolvedImages
+      );
+      if (!res.canceled) {
+        showToast(`Descargado ${filename}`, { variant: 'success' });
+      }
+    } catch {
+      showToast('No se pudo generar el documento OpenDocument (.odt)', {
+        variant: 'error',
+      });
+    }
+  };
+
   const handleExportHtml = async () => {
     setExportMenuOpen(false);
     await flushPendingSave();
@@ -1591,10 +1512,6 @@ export function MarkdownWriterView({
     () => extractMarkdownHeadings(contentValue),
     [contentValue]
   );
-  const previewBlocks = useMemo(
-    () => parseMarkdownBlocks(contentValue),
-    [contentValue]
-  );
 
   const wordCount = useMemo(() => countWords(contentValue), [contentValue]);
   const charCount = contentValue.length;
@@ -1603,9 +1520,12 @@ export function MarkdownWriterView({
   const jumpToHeading = (headingId: string, lineIndex: number) => {
     setMobileTab('editor');
 
-    const previewEl = document.getElementById(`preview-${headingId}`);
-    if (previewEl) {
-      previewEl.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    const scrolledViaRich = richEditorRef.current?.scrollToHeading(headingId);
+    if (!scrolledViaRich) {
+      const previewEl = document.getElementById(`preview-${headingId}`);
+      if (previewEl) {
+        previewEl.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      }
     }
 
     const ta = textareaRef.current;
@@ -2898,10 +2818,44 @@ export function MarkdownWriterView({
                         <button
                           type="button"
                           role="menuitem"
+                          onClick={() => void handleExportDoc()}
+                          className="w-full px-3 py-2 text-left flex items-start gap-2.5 hover:bg-slate-50 dark:hover:bg-slate-800 transition-colors"
+                        >
+                          <FileType className="w-4 h-4 text-blue-600 dark:text-blue-400 mt-0.5 shrink-0" />
+                          <div className="min-w-0">
+                            <p className="text-xs font-medium text-slate-800 dark:text-slate-100">
+                              Descargar Word (.doc)
+                            </p>
+                            <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                              Editable en Microsoft Word y Docs
+                            </p>
+                          </div>
+                        </button>
+
+                        <button
+                          type="button"
+                          role="menuitem"
+                          onClick={() => void handleExportOdt()}
+                          className="w-full px-3 py-2 text-left flex items-start gap-2.5 hover:bg-slate-50 dark:hover:bg-slate-800 transition-colors"
+                        >
+                          <FileText className="w-4 h-4 text-indigo-600 dark:text-indigo-400 mt-0.5 shrink-0" />
+                          <div className="min-w-0">
+                            <p className="text-xs font-medium text-slate-800 dark:text-slate-100">
+                              Descargar OpenDocument (.odt)
+                            </p>
+                            <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                              Editable en LibreOffice y Word
+                            </p>
+                          </div>
+                        </button>
+
+                        <button
+                          type="button"
+                          role="menuitem"
                           onClick={() => void handleExportMarkdown()}
                           className="w-full px-3 py-2 text-left flex items-start gap-2.5 hover:bg-slate-50 dark:hover:bg-slate-800 transition-colors"
                         >
-                          <FileText className="w-4 h-4 text-blue-600 dark:text-blue-400 mt-0.5 shrink-0" />
+                          <FileText className="w-4 h-4 text-slate-500 dark:text-slate-400 mt-0.5 shrink-0" />
                           <div className="min-w-0">
                             <p className="text-xs font-medium text-slate-800 dark:text-slate-100">
                               Descargar Markdown (.md)
@@ -2974,129 +2928,140 @@ export function MarkdownWriterView({
                 </div>
               </div>
 
-              {/* Formatting Toolbar */}
-              {viewMode !== 'preview' && (
-                <div className="bg-white dark:bg-slate-900 border-b border-slate-200 dark:border-slate-800 px-3 sm:px-4 py-1.5 flex items-center gap-1 overflow-x-auto shrink-0">
-                  <button
-                    type="button"
-                    onClick={() => prefixCurrentLines('# ', 'Título principal')}
-                    title="Encabezado H1"
-                    className="p-1.5 rounded text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 shrink-0"
-                  >
-                    <Heading1 className="w-3.5 h-3.5" />
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => prefixCurrentLines('## ', 'Sección')}
-                    title="Encabezado H2"
-                    className="p-1.5 rounded text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 shrink-0"
-                  >
-                    <Heading2 className="w-3.5 h-3.5" />
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => prefixCurrentLines('### ', 'Subsección')}
-                    title="Encabezado H3"
-                    className="p-1.5 rounded text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 shrink-0"
-                  >
-                    <Heading3 className="w-3.5 h-3.5" />
-                  </button>
-                  <span className="h-4 w-px bg-slate-200 dark:bg-slate-700 mx-1 shrink-0" />
-                  <button
-                    type="button"
-                    onClick={() => wrapSelection('**', '**', 'negrita')}
-                    title="Negrita (Ctrl+B)"
-                    className="p-1.5 rounded text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 shrink-0"
-                  >
-                    <Bold className="w-3.5 h-3.5" />
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => wrapSelection('*', '*', 'cursiva')}
-                    title="Cursiva (Ctrl+I)"
-                    className="p-1.5 rounded text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 shrink-0"
-                  >
-                    <Italic className="w-3.5 h-3.5" />
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => prefixCurrentLines('> ', 'Cita textual')}
-                    title="Bloque de cita"
-                    className="p-1.5 rounded text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 shrink-0"
-                  >
-                    <Quote className="w-3.5 h-3.5" />
-                  </button>
-                  <span className="h-4 w-px bg-slate-200 dark:bg-slate-700 mx-1 shrink-0" />
-                  <button
-                    type="button"
-                    onClick={() => prefixCurrentLines('- ', 'Elemento de lista')}
-                    title="Lista con viñetas"
-                    className="p-1.5 rounded text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 shrink-0"
-                  >
-                    <List className="w-3.5 h-3.5" />
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => prefixCurrentLines('1. ', 'Primer punto')}
-                    title="Lista numerada"
-                    className="p-1.5 rounded text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 shrink-0"
-                  >
-                    <ListOrdered className="w-3.5 h-3.5" />
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => adjustLinesIndent('outdent')}
-                    title="Reducir sangría / subir nivel (Shift+Tab)"
-                    className="p-1.5 rounded text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 shrink-0"
-                  >
-                    <IndentDecrease className="w-3.5 h-3.5" />
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => adjustLinesIndent('indent')}
-                    title="Aumentar sangría / anidar subitem (Tab)"
-                    className="p-1.5 rounded text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 shrink-0"
-                  >
-                    <IndentIncrease className="w-3.5 h-3.5" />
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => void insertSnippetAtCursor('---')}
-                    title="Separador horizontal"
-                    className="p-1.5 rounded text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 shrink-0"
-                  >
-                    <Minus className="w-3.5 h-3.5" />
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() =>
-                      void insertSnippetAtCursor(
-                        '| Categoría | Hallazgo | Evidencia |\n| :--- | :--- | :--- |\n| | | |'
-                      )
-                    }
-                    title="Insertar tabla Markdown"
-                    className="p-1.5 rounded text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 shrink-0"
-                  >
-                    <Table2 className="w-3.5 h-3.5" />
-                  </button>
-                  <span className="h-4 w-px bg-slate-200 dark:bg-slate-700 mx-1 shrink-0" />
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setImageAltDraft('');
-                      setExternalImageUrlDraft('');
-                      setInsertImageModalOpen(true);
-                    }}
-                    title="Insertar imagen desde archivo o del proyecto"
-                    className="inline-flex items-center gap-1 px-2 py-1 rounded text-xs font-medium text-blue-600 dark:text-blue-400 hover:bg-blue-50 dark:hover:bg-blue-950/60 shrink-0 whitespace-nowrap"
-                  >
-                    <ImagePlus className="w-3.5 h-3.5" />
-                    <span className="hidden sm:inline">Imagen</span>
-                  </button>
-                </div>
-              )}
+              {/* Formatting Toolbar (works in Editar, Dividida and Vista previa) */}
+              <div className="bg-white dark:bg-slate-900 border-b border-slate-200 dark:border-slate-800 px-3 sm:px-4 py-1.5 flex items-center gap-1 overflow-x-auto shrink-0">
+                <button
+                  type="button"
+                  onMouseDown={(e) => e.preventDefault()}
+                  onClick={() => handleToolbarHeading(1, 'Título principal')}
+                  title="Encabezado H1"
+                  className="p-1.5 rounded text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 shrink-0"
+                >
+                  <Heading1 className="w-3.5 h-3.5" />
+                </button>
+                <button
+                  type="button"
+                  onMouseDown={(e) => e.preventDefault()}
+                  onClick={() => handleToolbarHeading(2, 'Sección')}
+                  title="Encabezado H2"
+                  className="p-1.5 rounded text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 shrink-0"
+                >
+                  <Heading2 className="w-3.5 h-3.5" />
+                </button>
+                <button
+                  type="button"
+                  onMouseDown={(e) => e.preventDefault()}
+                  onClick={() => handleToolbarHeading(3, 'Subsección')}
+                  title="Encabezado H3"
+                  className="p-1.5 rounded text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 shrink-0"
+                >
+                  <Heading3 className="w-3.5 h-3.5" />
+                </button>
+                <span className="h-4 w-px bg-slate-200 dark:bg-slate-700 mx-1 shrink-0" />
+                <button
+                  type="button"
+                  onMouseDown={(e) => e.preventDefault()}
+                  onClick={() => handleToolbarInline('bold', '**', 'negrita')}
+                  title="Negrita (Ctrl+B)"
+                  className="p-1.5 rounded text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 shrink-0"
+                >
+                  <Bold className="w-3.5 h-3.5" />
+                </button>
+                <button
+                  type="button"
+                  onMouseDown={(e) => e.preventDefault()}
+                  onClick={() => handleToolbarInline('italic', '*', 'cursiva')}
+                  title="Cursiva (Ctrl+I)"
+                  className="p-1.5 rounded text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 shrink-0"
+                >
+                  <Italic className="w-3.5 h-3.5" />
+                </button>
+                <button
+                  type="button"
+                  onMouseDown={(e) => e.preventDefault()}
+                  onClick={handleToolbarBlockquote}
+                  title="Bloque de cita"
+                  className="p-1.5 rounded text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 shrink-0"
+                >
+                  <Quote className="w-3.5 h-3.5" />
+                </button>
+                <span className="h-4 w-px bg-slate-200 dark:bg-slate-700 mx-1 shrink-0" />
+                <button
+                  type="button"
+                  onMouseDown={(e) => e.preventDefault()}
+                  onClick={() => handleToolbarList('ul')}
+                  title="Lista con viñetas"
+                  className="p-1.5 rounded text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 shrink-0"
+                >
+                  <List className="w-3.5 h-3.5" />
+                </button>
+                <button
+                  type="button"
+                  onMouseDown={(e) => e.preventDefault()}
+                  onClick={() => handleToolbarList('ol')}
+                  title="Lista numerada"
+                  className="p-1.5 rounded text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 shrink-0"
+                >
+                  <ListOrdered className="w-3.5 h-3.5" />
+                </button>
+                <button
+                  type="button"
+                  onMouseDown={(e) => e.preventDefault()}
+                  onClick={() => handleToolbarIndent('outdent')}
+                  title="Reducir sangría / subir nivel (Shift+Tab)"
+                  className="p-1.5 rounded text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 shrink-0"
+                >
+                  <IndentDecrease className="w-3.5 h-3.5" />
+                </button>
+                <button
+                  type="button"
+                  onMouseDown={(e) => e.preventDefault()}
+                  onClick={() => handleToolbarIndent('indent')}
+                  title="Aumentar sangría / anidar subitem (Tab)"
+                  className="p-1.5 rounded text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 shrink-0"
+                >
+                  <IndentIncrease className="w-3.5 h-3.5" />
+                </button>
+                <button
+                  type="button"
+                  onMouseDown={(e) => e.preventDefault()}
+                  onClick={handleToolbarHr}
+                  title="Separador horizontal"
+                  className="p-1.5 rounded text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 shrink-0"
+                >
+                  <Minus className="w-3.5 h-3.5" />
+                </button>
+                <button
+                  type="button"
+                  onMouseDown={(e) => e.preventDefault()}
+                  onClick={() =>
+                    void insertSnippetAtCursor(
+                      '| Categoría | Hallazgo | Evidencia |\n| :--- | :--- | :--- |\n| | | |'
+                    )
+                  }
+                  title="Insertar tabla"
+                  className="p-1.5 rounded text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 shrink-0"
+                >
+                  <Table2 className="w-3.5 h-3.5" />
+                </button>
+                <span className="h-4 w-px bg-slate-200 dark:bg-slate-700 mx-1 shrink-0" />
+                <button
+                  type="button"
+                  onMouseDown={(e) => e.preventDefault()}
+                  onClick={() => {
+                    setImageAltDraft('');
+                    setExternalImageUrlDraft('');
+                    setInsertImageModalOpen(true);
+                  }}
+                  title="Insertar imagen desde archivo o del proyecto"
+                  className="inline-flex items-center gap-1 px-2 py-1 rounded text-xs font-medium text-blue-600 dark:text-blue-400 hover:bg-blue-50 dark:hover:bg-blue-950/60 shrink-0 whitespace-nowrap"
+                >
+                  <ImagePlus className="w-3.5 h-3.5" />
+                  <span className="hidden sm:inline">Imagen</span>
+                </button>
+              </div>
 
-              {/* Editor + Preview Split Area */}
+              {/* Editor + Editable Preview Area */}
               <div className="flex-1 flex min-h-0 overflow-hidden">
                 {viewMode !== 'preview' && (
                   <div
@@ -3137,19 +3102,13 @@ export function MarkdownWriterView({
                     } overflow-y-auto bg-white dark:bg-slate-950 p-6 sm:p-8`}
                   >
                     <div className="max-w-[68ch] mx-auto">
-                      {previewBlocks.length === 0 ? (
-                        <p className="text-sm text-slate-400 dark:text-slate-500 italic font-serif">
-                          La vista previa aparecerá aquí a medida que escribas...
-                        </p>
-                      ) : (
-                        previewBlocks.map((block, idx) => (
-                          <MarkdownPreviewBlock
-                            key={idx}
-                            block={block}
-                            imageUrlBySourceId={imageUrlBySourceId}
-                          />
-                        ))
-                      )}
+                      <RichMarkdownPreviewEditor
+                        ref={richEditorRef}
+                        markdown={contentValue}
+                        onChangeMarkdown={handleContentChange}
+                        onBlur={() => void flushPendingSave()}
+                        imageUrlBySourceId={imageUrlBySourceId}
+                      />
                     </div>
                   </div>
                 )}
@@ -3561,7 +3520,7 @@ export function MarkdownWriterView({
                         : 'Sin coincidencias para la búsqueda'}
                     </p>
                     <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-1">
-                      Podés subir imágenes acá o desde Fuentes en Análisis para
+                      Podés subir imágenes acá o desde Fuentes para
                       resaltarlas, codificarlas e incluirlas en tu informe.
                     </p>
                   </div>
@@ -3610,7 +3569,7 @@ export function MarkdownWriterView({
                                 <button
                                   type="button"
                                   onClick={() => onNavigateToSource(img.id)}
-                                  title="Abrir en Análisis para resaltar y codificar"
+                                  title="Abrir en Fuentes para resaltar y codificar"
                                   className="inline-flex items-center gap-1 px-2 py-1 text-[11px] font-medium text-slate-600 dark:text-slate-300 hover:bg-slate-200/70 dark:hover:bg-slate-800 rounded-md transition-colors whitespace-nowrap"
                                 >
                                   <ArrowUpRight className="w-3 h-3" />
@@ -3652,7 +3611,7 @@ export function MarkdownWriterView({
                   Insertar imagen en el documento
                 </h3>
                 <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
-                  Las imágenes que subas también quedarán disponibles como fuentes en Análisis.
+                  Las imágenes que subas también quedarán disponibles en la sección Fuentes.
                 </p>
               </div>
               <button

@@ -491,7 +491,7 @@ export function WebImportModal({
               <div className="border border-slate-200 dark:border-slate-800 rounded-lg p-4 max-h-60 overflow-y-auto qda-scroll bg-slate-50/50 dark:bg-slate-950/40">
                 <p className="text-xs font-serif text-slate-800 dark:text-slate-200 whitespace-pre-wrap leading-relaxed">
                   {preview.markdown.slice(0, 3200)}
-                  {preview.markdown.length > 3200 ? '\n\n[... continúa en el visor de Análisis ...]' : ''}
+                  {preview.markdown.length > 3200 ? '\n\n[... continúa en el visor de Fuentes ...]' : ''}
                 </p>
               </div>
             </div>
